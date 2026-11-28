@@ -328,7 +328,7 @@ class Renderer:
         N *= np.where(N[..., 2:3] > 0, -1, 1)
         # posição da luz: superfície mais próxima em volta da boca (a própria arma), um pouco à frente
         mx, my = s.x * sc, s.y * sc
-        r = 3
+        r = max(3, int(w2 * 0.012))                               # tolera clique um pouco fora do cano
         x0, x1 = int(max(0, mx - r)), int(min(w2, mx + r + 1))
         y0, y1 = int(max(0, my - r)), int(min(h2, my + r + 1))
         Zm = float(Z[y0:y1, x0:x1].min()) if x1 > x0 and y1 > y0 else float(Z.min())
