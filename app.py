@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QHBoxLayout, 
 
 from vfx_gun import elements
 from vfx_gun.exporter import Source, export_composite, export_alpha_pass
-from vfx_gun.model import (PARAMS, AMBIENTS, GUNS, Project, Shot, aim_from_drag, gun_mesh, gun_rot,
+from vfx_gun.model import (PARAMS, AMBIENTS, GUNS, Project, Shot, aim_from_drag, gun_mesh, gun_faces, gun_rot,
                            euler_from_rot, axis_rot)
 from vfx_gun.renderer import Renderer
 from vfx_gun.depth import DepthEngine, DepthCache, preview as depth_preview
@@ -114,8 +114,8 @@ class Viewer(QWidget):
         if math.hypot(pos.x() - cx, pos.y() - cy) <= self.HANDLE + 3:
             return "move"
         ox, oy, s = self._rect()
-        front, back, _ = gun_mesh(shot, self.win.prj.params["gun"], self.win.src.W)
-        for poly in (front, back):
+        polys = [f[0] for f in gun_faces(shot, self.win.prj.params["gun"], self.win.src.W) if f[2]]
+        for poly in polys:
             qp = QPolygonF([QPointF(ox + q[0] * s, oy + q[1] * s) for q in poly])
             if qp.containsPoint(pos, Qt.OddEvenFill):
                 return "orbit"
@@ -138,25 +138,22 @@ class Viewer(QWidget):
         if not (shot and self.win.prj.params.get("show_gun", True) and not self.win.playing):
             return
         p.setRenderHint(QPainter.Antialiasing)
-        front, back, axes = gun_mesh(shot, self.win.prj.params["gun"], W)
+        _, _, axes = gun_mesh(shot, self.win.prj.params["gun"], W)
         T = lambda q: QPointF(ox + q[0] * s, oy + q[1] * s)
-        zf = sum(q[2] for q in front) / len(front)
-        zb = sum(q[2] for q in back) / len(back)
-        near, far = (front, back) if zf <= zb else (back, front)
         green = QColor(61, 255, 90)
-        # lado de trás: fino e apagado (profundidade)
-        pen = QPen(QColor(61, 255, 90, 70), 1.0)
-        p.setPen(pen)
+        faces = sorted(gun_faces(shot, self.win.prj.params["gun"], W), key=lambda f: -f[1])   # longe -> perto
+        # arestas escondidas: finas e apagadas (dão a leitura de volume, como no modo raio-X dos apps 3D)
         p.setBrush(Qt.NoBrush)
-        p.drawPolygon(QPolygonF([T(q) for q in far]))
-        # arestas de ligação
-        p.setPen(QPen(QColor(61, 255, 90, 110), 1.0))
-        for a, b in zip(near, far):
-            p.drawLine(T(a), T(b))
-        # lado da frente: preenchimento translúcido + contorno firme
-        p.setBrush(QColor(61, 255, 90, 34))
-        p.setPen(QPen(QColor(61, 255, 90, 235), 1.6))
-        p.drawPolygon(QPolygonF([T(q) for q in near]))
+        p.setPen(QPen(QColor(61, 255, 90, 55), 1.0, Qt.DashLine))
+        for pts, _, facing in faces:
+            if not facing:
+                p.drawPolygon(QPolygonF([T(q) for q in pts]))
+        # faces visíveis: preenchimento translúcido + contorno firme
+        for pts, _, facing in faces:
+            if facing:
+                p.setBrush(QColor(61, 255, 90, 26))
+                p.setPen(QPen(QColor(61, 255, 90, 225), 1.3))
+                p.drawPolygon(QPolygonF([T(q) for q in pts]))
         hv = self.drag[0] if self.drag else self.hover
         o = T((shot.x, shot.y))
         for key, col in (("z", QColor(70, 140, 255)), ("y", QColor(90, 230, 90)), ("x", QColor(255, 70, 70))):

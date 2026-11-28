@@ -191,3 +191,48 @@ def gun_mesh(shot, name, frame_w):
     L = gun_length(name) * 0.28
     axes = {"x": prj((L, 0, 0)), "y": prj((0, L, 0)), "z": prj((0, 0, L))}
     return front, back, axes
+
+
+# ---- modelos 3D com volume (peças em caixas) -------------------------------------------------------
+def _box(x0, x1, y0, y1, z):
+    return [(x0, y0, -z), (x1, y0, -z), (x1, y1, -z), (x0, y1, -z), (x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)]
+
+
+def _slant(top_x0, top_x1, top_y, bot_x0, bot_x1, bot_y, z):
+    """Caixa inclinada (empunhadura com ângulo): topo e base com x diferentes."""
+    return [(bot_x0, bot_y, -z), (bot_x1, bot_y, -z), (top_x1, top_y, -z), (top_x0, top_y, -z),
+            (bot_x0, bot_y, z), (bot_x1, bot_y, z), (top_x1, top_y, z), (top_x0, top_y, z)]
+
+
+# Pistola moderna (proporções de uma polímero 9 mm: 18,6 cm; 1 unidade ≈ 0,66 cm). Boca do cano em (0,0,0).
+SOLIDS = {
+    "Pistola": [
+        _box(-28, 0, -1.5, 3.0, 1.9),                    # ferrolho
+        _box(-17, -1, -3.6, -1.5, 1.7),                  # armação / trilho
+        _slant(-27.5, -17, -3.6, -30, -20, -15.5, 2.4),  # empunhadura (inclinada para trás)
+        _box(-17, -11, -7.2, -3.6, 0.6),                 # guarda-mato
+        _box(-1.6, -0.6, 3.0, 3.8, 0.3),                 # massa de mira
+        _box(-27.2, -25.6, 3.0, 3.8, 1.0),               # alça de mira
+    ],
+}
+_FACES = [(0, 1, 2, 3), (4, 7, 6, 5), (0, 4, 5, 1), (3, 2, 6, 7), (0, 3, 7, 4), (1, 5, 6, 2)]
+
+
+def gun_faces(shot, name, frame_w):
+    """Faces projetadas do modelo sólido: lista de (pontos [(x,y)], profundidade média, voltada_para_câmera).
+    Para armas sem modelo sólido, extruda o perfil (faces laterais + bordas)."""
+    prj = gun_projector(shot, frame_w)
+    faces = []
+    if name in SOLIDS:
+        for part in SOLIDS[name]:
+            P = [prj(v) for v in part]
+            for f in _FACES:
+                q = [P[i] for i in f]
+                area = sum(q[i][0] * q[(i + 1) % 4][1] - q[(i + 1) % 4][0] * q[i][1] for i in range(4))
+                faces.append(([(p[0], p[1]) for p in q], sum(p[2] for p in q) / 4, area < 0))
+        return faces
+    front, back, _ = gun_mesh(shot, name, frame_w)
+    zf, zb = sum(p[2] for p in front) / len(front), sum(p[2] for p in back) / len(back)
+    faces.append(([(p[0], p[1]) for p in back], zb, zb < zf))
+    faces.append(([(p[0], p[1]) for p in front], zf, zf <= zb))
+    return faces
