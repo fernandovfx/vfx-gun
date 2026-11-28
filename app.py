@@ -27,6 +27,7 @@ from vfx_gun.exporter import Source, export_composite, export_alpha_pass
 from vfx_gun.model import (PARAMS, AMBIENTS, GUNS, Project, Shot, aim_from_drag, gun_mesh, gun_faces, gun_rot,
                            euler_from_rot, axis_rot)
 from vfx_gun.renderer import Renderer
+from vfx_gun.fit import fit_points, solve_pose
 from vfx_gun.depth import DepthEngine, DepthCache, preview as depth_preview
 
 class NoWheelSlider(QSlider):
@@ -82,6 +83,7 @@ class Viewer(QWidget):
         self.setFocusPolicy(Qt.StrongFocus)
         self.setMouseTracking(True)
         self.drag, self.hover = None, None
+        self.fit = None            # modo encaixe por pontos: lista de cliques (coordenadas do quadro)
 
     def set_image(self, qimg):
         self.img = qimg
@@ -134,6 +136,9 @@ class Viewer(QWidget):
         W, H = self.win.src.W, self.win.src.H
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         p.drawImage(QRectF(ox, oy, W * s, H * s), self.img)
+        if self.fit is not None:
+            self._paint_fit(p, ox, oy, s)
+            return
         shot = self._shot()
         if not (shot and self.win.prj.params.get("show_gun", True) and not self.win.playing):
             return
@@ -163,12 +168,66 @@ class Viewer(QWidget):
         p.setBrush(QColor(255, 230, 80) if hv == "move" else green)
         p.drawEllipse(o, self.HANDLE if hv == "move" else self.HANDLE - 2, self.HANDLE if hv == "move" else self.HANDLE - 2)
 
+    def _paint_fit(self, p, ox, oy, s):
+        """Modo encaixe: pontos já clicados (numerados) e a instrução do próximo."""
+        p.setRenderHint(QPainter.Antialiasing)
+        pts = fit_points(self.win.prj.params["gun"])
+        for i, (x, y) in enumerate(self.fit):
+            c = QPointF(ox + x * s, oy + y * s)
+            p.setPen(QPen(QColor(0, 0, 0, 220), 3))
+            p.drawLine(c - QPointF(9, 0), c + QPointF(9, 0))
+            p.drawLine(c - QPointF(0, 9), c + QPointF(0, 9))
+            p.setPen(QPen(QColor(255, 170, 40), 1.4))
+            p.drawLine(c - QPointF(9, 0), c + QPointF(9, 0))
+            p.drawLine(c - QPointF(0, 9), c + QPointF(0, 9))
+            p.drawText(c + QPointF(8, -6), f"{i + 1}  {pts[i][0]}")
+        n = len(self.fit)
+        msg = (f"Encaixe por pontos — clique {n + 1}/{len(pts)}: {pts[n][0]}" if n < len(pts) else "")
+        msg += "   ·   Enter: encaixar (mín. 3)   ·   botão direito: desfaz   ·   Esc: cancela"
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, 170))
+        p.drawRect(QRectF(0, 0, self.width(), 30))
+        p.setPen(QColor(255, 200, 90))
+        p.drawText(QRectF(12, 0, self.width() - 24, 30), Qt.AlignVCenter | Qt.AlignLeft, msg)
+
+    def start_fit(self):
+        self.fit = []
+        self.setCursor(Qt.CrossCursor)
+        self.setFocus()
+        self.update()
+
+    def end_fit(self, apply):
+        clicks, self.fit = self.fit, None
+        self.setCursor(Qt.ArrowCursor)
+        self.update()
+        if apply and clicks and len(clicks) >= 3:
+            self.win.apply_fit(clicks)
+
+    def keyPressEvent(self, e):
+        if self.fit is not None and e.key() in (Qt.Key_Return, Qt.Key_Enter):
+            self.end_fit(True)
+        elif self.fit is not None and e.key() == Qt.Key_Escape:
+            self.end_fit(False)
+        else:
+            super().keyPressEvent(e)
+
     # ---- mouse ----
     def mousePressEvent(self, e):
         win = self.win
         if win.playing:
             win.toggle_play()
         x, y = self.to_frame(e.position())
+        if self.fit is not None:                                # modo encaixe: cada clique é um ponto
+            if e.button() == Qt.RightButton:
+                if self.fit:
+                    self.fit.pop()
+            else:
+                self.fit.append((x, y))
+                if len(self.fit) == len(fit_points(win.prj.params["gun"])):
+                    self.end_fit(True)
+                    return
+            self.update()
+            return
         if e.button() == Qt.RightButton:                       # arrastar = giro na tela; clique simples = apagar
             shot = self._shot()
             if shot:
@@ -386,6 +445,10 @@ class Main(QMainWindow):
         self.show_gun.setChecked(True)
         self.show_gun.toggled.connect(lambda v: self._set("show_gun", v))
         f.addRow("Mostrar arma", self.show_gun)
+        bfit = QPushButton("Encaixar por pontos (P)")
+        bfit.setToolTip("Clique a boca do cano e mais 2 ou 3 pontos visíveis da arma; o app calcula a pose 3D.")
+        bfit.clicked.connect(self.viewer.start_fit)
+        f.addRow(bfit)
         self.pose = {}
         for key, label, lo, hi, step in [("sw", "Varredura (°)", -180, 180, 1), ("tl", "Inclinação (°)", -89, 89, 1),
                                          ("rl", "Giro (°)", -180, 180, 1), ("sc", "Escala da arma", 0.3, 20, 0.05)]:
@@ -477,7 +540,8 @@ class Main(QMainWindow):
         self._sync_sliders()
         self._update_depth_info()
         for key, fn in [(Qt.Key_Left, lambda: self.step(-1)), (Qt.Key_Right, lambda: self.step(1)),
-                        (Qt.Key_Space, self.toggle_play), (Qt.Key_Delete, self.delete_shot)]:
+                        (Qt.Key_Space, self.toggle_play), (Qt.Key_Delete, self.delete_shot),
+                        (Qt.Key_P, self.viewer.start_fit)]:
             QShortcut(QKeySequence(key), self, activated=fn)
 
     def _fill_smoke_list(self):
@@ -517,6 +581,26 @@ class Main(QMainWindow):
         self.prj.params[key] = v
         lab.setText(f"{v:g}")
         self.refresh()
+
+    def apply_fit(self, clicks):
+        """Calcula a pose pelos pontos clicados e aplica no disparo do quadro atual (cria se não houver)."""
+        gun = self.prj.params["gun"]
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            sw, tl, rl, sc, err = solve_pose(gun, clicks, self.src.W)
+        finally:
+            QApplication.restoreOverrideCursor()
+        shot = self.prj.shot_at(self.cur)
+        if not shot:
+            shot = Shot(self.cur, *clicks[0])
+            self.prj.shots.append(shot)
+        shot.x, shot.y = clicks[0]
+        shot.sw, shot.tl, shot.rl, shot.sc = round(sw, 2), round(tl, 2), round(rl, 2), round(sc, 3)
+        self.refresh()
+        self.statusBar().showMessage(
+            f"Arma encaixada por {len(clicks)} pontos · erro médio {err:.1f} px"
+            + ("  (alto: confira os pontos ou ajuste no mouse)" if err > 8 else "")
+            + ("  · com 3 pontos a pose pode ficar ambígua; use os 4 para precisão" if len(clicks) == 3 else ""), 10000)
 
     def _on_moving(self):
         """Arraste/roda: redesenha só a guia (fluido) e os campos; o efeito vem quando o mouse para."""
