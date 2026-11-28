@@ -21,18 +21,6 @@ FIT_POINTS = {
               ("Topo da mira/alça", (-48, 7.5, 0)),
               ("Fim da coronha", (-100, -1.7, 0)),
               ("Base do punho", (-67.3, -12.5, 0))],
-    "Fuzil AK": [("Boca do cano", (0, 0, 0)),
-                 ("Massa de mira", (-47.5, 4.2, 0)),
-                 ("Fim da coronha", (-100, -1.6, 0)),
-                 ("Base do punho", (-68.5, -11, 0))],
-    "Submetralhadora": [("Boca do cano", (0, 0, 0)),
-                        ("Traseira do corpo (em cima)", (-44, 3.4, 0)),
-                        ("Fim da coronha", (-58, -0.6, 0)),
-                        ("Base do punho", (-32.5, -12.5, 0))],
-    "Escopeta": [("Boca do cano", (0, 0, 0)),
-                 ("Traseira da caixa (em cima)", (-62, 2.6, 0)),
-                 ("Fim da coronha", (-100, -1, 0)),
-                 ("Base do punho", (-68.5, -10, 0))],
 }
 
 
