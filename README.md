@@ -30,7 +30,8 @@ python app.py video.mov  # abre direto com um vídeo
 
 ### Modelo de profundidade (opcional)
 
-Baixe um export ONNX do Depth Anything 3 e coloque em `modelos/<nome>/<nome>.onnx`
+Rode `python baixar_modelos.py` (DA3 Base, uso comercial ok) ou `python baixar_modelos.py --depth mono_large`.
+Se preferir baixar à mão: um export ONNX do Depth Anything 3 em `modelos/<nome>/<nome>.onnx`
 (com o `.onnx.data` ao lado). O app procura, nesta ordem: `da3mono_large`, `da3_base`, `da3_small`.
 Exports prontos: [SpatialHub/depth-anything-3-onnx](https://huggingface.co/SpatialHub/depth-anything-3-onnx).
 
@@ -42,7 +43,7 @@ Os pesos não fazem parte deste repositório.
 - Profundidade na GPU: troque `onnxruntime` por `onnxruntime-gpu` (NVIDIA) ou `onnxruntime-directml`.
 - SAM 3.1 para o tracking (NVIDIA, CUDA 12.6+): instale PyTorch com CUDA e o pacote oficial
   [facebookresearch/sam3](https://github.com/facebookresearch/sam3) (`pip install -e .`), peça acesso aos pesos em
-  [facebook/sam3.1](https://huggingface.co/facebook/sam3.1) e faça `hf auth login`. O app detecta sozinho;
+  [facebook/sam3.1](https://huggingface.co/facebook/sam3.1), faça `hf auth login` e rode `python baixar_modelos.py --sam`. O app detecta sozinho;
   sem ele, o tracking usa só os pontos (CPU).
 
 ### Elementos de fumaça
