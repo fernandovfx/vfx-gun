@@ -61,10 +61,13 @@ class Shot:
 class Project:
     params: dict = field(default_factory=lambda: dict(DEFAULTS))
     shots: list = field(default_factory=list)
+    fit_key: dict = None          # último encaixe por pontos: {"frame": n, "points": [[x, y], ...]}
+    track: dict = field(default_factory=dict)   # tracking: {quadro: [[x, y], ...]} (pontos do encaixe)
 
     def save(self, path):
         with open(path, "w", encoding="utf8") as f:
-            json.dump({"params": self.params, "shots": [asdict(s) for s in self.shots]}, f, indent=1)
+            json.dump({"params": self.params, "shots": [asdict(s) for s in self.shots], "fit_key": self.fit_key,
+                       "track": {str(k): v for k, v in self.track.items()}}, f, indent=1)
 
     @staticmethod
     def load(path):
@@ -72,6 +75,8 @@ class Project:
         p = Project(dict(DEFAULTS))
         p.params.update(d.get("params", {}))
         p.shots = [Shot(**s) for s in d.get("shots", [])]
+        p.fit_key = d.get("fit_key")
+        p.track = {int(k): v for k, v in d.get("track", {}).items()}
         return p
 
     def shot_at(self, n):

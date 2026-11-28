@@ -20,7 +20,7 @@ from PySide6.QtCore import Qt, QThread, Signal, QPointF, QRectF, QTimer
 from PySide6.QtGui import QImage, QPainter, QPen, QColor, QKeySequence, QShortcut, QPolygonF
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QLabel, QSlider,
                                QPushButton, QComboBox, QCheckBox, QScrollArea, QFormLayout, QGroupBox, QFileDialog,
-                               QInputDialog, QMessageBox, QProgressDialog, QDoubleSpinBox)
+                               QInputDialog, QMessageBox, QProgressDialog, QDoubleSpinBox, QLineEdit)
 
 from vfx_gun import elements
 from vfx_gun.exporter import Source, export_composite, export_alpha_pass
@@ -28,6 +28,7 @@ from vfx_gun.model import (PARAMS, AMBIENTS, GUNS, Project, Shot, aim_from_drag,
                            euler_from_rot, axis_rot)
 from vfx_gun.renderer import Renderer
 from vfx_gun.fit import fit_points, solve_pose
+from vfx_gun.track import SamTracker, SAM_PROMPTS, track_points
 from vfx_gun.depth import DepthEngine, DepthCache, preview as depth_preview
 
 class NoWheelSlider(QSlider):
@@ -139,6 +140,13 @@ class Viewer(QWidget):
         if self.fit is not None:
             self._paint_fit(p, ox, oy, s)
             return
+        tpts = self.win.prj.track.get(self.win.cur)
+        if tpts and self.win.prj.params.get("show_gun", True) and not self.win.playing:
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setPen(QPen(QColor(0, 0, 0, 200), 1))
+            p.setBrush(QColor(255, 170, 40))
+            for (tx, ty) in tpts:
+                p.drawEllipse(QPointF(ox + tx * s, oy + ty * s), 2.5, 2.5)
         shot = self._shot()
         if not (shot and self.win.prj.params.get("show_gun", True) and not self.win.playing):
             return
@@ -238,6 +246,11 @@ class Viewer(QWidget):
         zone = self._zone(e.position())
         shot = self._shot()
         if not shot:
+            tp = win.tracked_pose(win.cur)
+            if tp and not (e.modifiers() & (Qt.ControlModifier | Qt.ShiftModifier)):   # tracking: pose pronta
+                win.prj.shots.append(Shot(win.cur, *tp))
+                self.edited.emit()
+                return
             prev = win.prj.pose_before(win.cur)
             shot = Shot(win.cur, x, y, *(prev.sw, prev.tl, prev.rl, prev.sc) if prev else (0, 0, 0, 3.0))
             win.prj.shots.append(shot)
@@ -358,6 +371,34 @@ class ExportJob(QThread):
             self.failed.emit(str(e))
 
 
+class TrackJob(QThread):
+    """Tracking em segundo plano: máscara SAM 3.1 (se houver GPU) + pontos do encaixe."""
+    progress = Signal(str, int, int)
+    done = Signal(dict)
+    failed = Signal(str)
+
+    def __init__(self, src_path, key_frame, points, text, use_sam):
+        super().__init__()
+        self.args, self.stop = (src_path, key_frame, points, text, use_sam), False
+
+    def run(self):
+        try:
+            path, key, pts, text, use_sam = self.args
+            src = Source(path)
+            masks = None
+            if use_sam:
+                self.progress.emit("SAM 3.1: achando e recortando a arma...", 0, 0)
+                masks = SamTracker().masks(path, text, key, pts[0],
+                                           progress=lambda n: self.progress.emit("SAM 3.1: máscaras", n, src.count),
+                                           cancel=lambda: self.stop)
+            tr, conf = track_points(src, key, pts, masks,
+                                    progress=lambda i, n: self.progress.emit("Acompanhando os pontos", i, n),
+                                    cancel=lambda: self.stop)
+            self.done.emit({"track": tr, "conf": conf, "sam": bool(masks)})
+        except Exception as e:  # noqa: BLE001
+            self.failed.emit(f"{type(e).__name__}: {e}")
+
+
 class DepthJob(QThread):
     """Gera mapas de profundidade (Depth Anything 3) em segundo plano."""
     progress = Signal(int, int)
@@ -388,7 +429,7 @@ class Main(QMainWindow):
         self.lib = elements.load_library()
         self.src = Source(None, (1920, 1080), 24.0, 120)
         self.depth_engine, self.dcache, self.show_depth, self._dver = DepthEngine(), None, False, 0
-        self.cur, self.playing, self._cache = 0, False, {}
+        self.cur, self.playing, self._cache, self._tpose = 0, False, {}, {}
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._tick)
         self._build()
@@ -439,7 +480,7 @@ class Main(QMainWindow):
         self.gun = NoWheelCombo()
         self.gun.addItems(list(GUNS))
         self.gun.setCurrentText(self.prj.params["gun"])
-        self.gun.currentTextChanged.connect(lambda t: self._set("gun", t))
+        self.gun.currentTextChanged.connect(lambda t: (self.track_text.setText(SAM_PROMPTS.get(t, "pistol")), self._set("gun", t)))
         f.addRow("Modelo", self.gun)
         self.show_gun = QCheckBox()
         self.show_gun.setChecked(True)
@@ -449,6 +490,17 @@ class Main(QMainWindow):
         bfit.setToolTip("Clique a boca do cano e mais 2 ou 3 pontos visíveis da arma; o app calcula a pose 3D.")
         bfit.clicked.connect(self.viewer.start_fit)
         f.addRow(bfit)
+        self.track_text = QLineEdit(SAM_PROMPTS.get(self.prj.params["gun"], "pistol"))
+        self.track_text.setToolTip("Nome do objeto para o SAM 3.1 achar e recortar no vídeo (em inglês).")
+        f.addRow("Objeto (SAM 3.1)", self.track_text)
+        btr = QPushButton("Rastrear arma (T)")
+        btr.setToolTip("Usa o último encaixe por pontos como quadro-chave e acompanha a arma pelo plano.")
+        btr.clicked.connect(self.track_gun)
+        f.addRow(btr)
+        self.track_info = QLabel()
+        self.track_info.setWordWrap(True)
+        self.track_info.setStyleSheet("color:#8a8f98")
+        f.addRow(self.track_info)
         self.pose = {}
         for key, label, lo, hi, step in [("sw", "Varredura (°)", -180, 180, 1), ("tl", "Inclinação (°)", -89, 89, 1),
                                          ("rl", "Giro (°)", -180, 180, 1), ("sc", "Escala da arma", 0.3, 20, 0.05)]:
@@ -539,9 +591,10 @@ class Main(QMainWindow):
         self._fill_smoke_list()
         self._sync_sliders()
         self._update_depth_info()
+        self._update_track_info()
         for key, fn in [(Qt.Key_Left, lambda: self.step(-1)), (Qt.Key_Right, lambda: self.step(1)),
                         (Qt.Key_Space, self.toggle_play), (Qt.Key_Delete, self.delete_shot),
-                        (Qt.Key_P, self.viewer.start_fit)]:
+                        (Qt.Key_P, self.viewer.start_fit), (Qt.Key_T, self.track_gun)]:
             QShortcut(QKeySequence(key), self, activated=fn)
 
     def _fill_smoke_list(self):
@@ -582,6 +635,68 @@ class Main(QMainWindow):
         lab.setText(f"{v:g}")
         self.refresh()
 
+    # -- tracking --
+    def _update_track_info(self):
+        ok, why = SamTracker.available()
+        n = len(self.prj.track)
+        key = self.prj.fit_key
+        t = (f"Quadro-chave: {key['frame']} ({len(key['points'])} pontos). " if key else
+             "Primeiro encaixe a arma por pontos (P) num quadro nítido. ")
+        t += f"{n} quadros rastreados. " if n else ""
+        t += "SAM 3.1: " + why + ("." if ok else " (rastreia só pelos pontos).")
+        self.track_info.setText(t)
+
+    def tracked_pose(self, n):
+        """Pose da arma no quadro n pelo tracking (calcula e guarda)."""
+        pts = self.prj.track.get(n)
+        if not pts or not self.prj.fit_key:
+            return None
+        if n not in self._tpose:
+            sw, tl, rl, sc, _ = solve_pose(self.prj.params["gun"], pts, self.src.W)
+            self._tpose[n] = (pts[0][0], pts[0][1], round(sw, 2), round(tl, 2), round(rl, 2), round(sc, 3))
+        return self._tpose[n]
+
+    def track_gun(self):
+        key = self.prj.fit_key
+        if not key or not self.src.path:
+            QMessageBox.information(self, "Rastrear arma",
+                                    "Abra um vídeo e encaixe a arma por pontos (P) num quadro em que ela esteja nítida.")
+            return
+        if self.playing:
+            self.toggle_play()
+        use_sam, _ = SamTracker.available()
+        job = TrackJob(self.src.path, key["frame"], key["points"], self.track_text.text().strip() or "pistol", use_sam)
+        dlg = QProgressDialog("Rastreando a arma...", "Cancelar", 0, self.src.count, self)
+        dlg.setWindowModality(Qt.WindowModal)
+        dlg.setMinimumDuration(0)
+        dlg.canceled.connect(lambda: setattr(job, "stop", True))
+
+        def prog(msg, i, n):
+            dlg.setLabelText(msg)
+            dlg.setMaximum(max(n, 1))
+            dlg.setValue(i)
+        job.progress.connect(prog)
+
+        def fin(res):
+            dlg.close()
+            self.prj.track = {int(k): [list(map(float, q)) for q in v] for k, v in res["track"].items()}
+            self._tpose = {}
+            low = sorted(k for k, c in res["conf"].items() if c < 0.5)
+            for sh in self.prj.shots:                                 # disparos existentes seguem a arma
+                tp = self.tracked_pose(sh.frame)
+                if tp:
+                    sh.x, sh.y, sh.sw, sh.tl, sh.rl, sh.sc = tp
+            self._update_track_info()
+            self.refresh()
+            msg = (f"Arma rastreada em {len(self.prj.track)} quadros"
+                   + (" com SAM 3.1" if res["sam"] else " (só pontos)")
+                   + (f" · confira os quadros {low[0]}-{low[-1]} (pouca textura)" if low else ""))
+            self.statusBar().showMessage(msg, 15000)
+        job.done.connect(fin)
+        job.failed.connect(lambda m: (dlg.close(), QMessageBox.critical(self, "Rastrear arma", m)))
+        self._tjob = job
+        job.start()
+
     def apply_fit(self, clicks):
         """Calcula a pose pelos pontos clicados e aplica no disparo do quadro atual (cria se não houver)."""
         gun = self.prj.params["gun"]
@@ -596,6 +711,8 @@ class Main(QMainWindow):
             self.prj.shots.append(shot)
         shot.x, shot.y = clicks[0]
         shot.sw, shot.tl, shot.rl, shot.sc = round(sw, 2), round(tl, 2), round(rl, 2), round(sc, 3)
+        self.prj.fit_key = {"frame": self.cur, "points": [list(map(float, c)) for c in clicks]}
+        self._update_track_info()
         self.refresh()
         self.statusBar().showMessage(
             f"Arma encaixada por {len(clicks)} pontos · erro médio {err:.1f} px"
@@ -720,8 +837,11 @@ class Main(QMainWindow):
         path, _ = QFileDialog.getOpenFileName(self, "Abrir projeto", "", "Projeto (*.json)")
         if path:
             self.prj = Project.load(path)
+            self._tpose = {}
+            self.use_depth.setChecked(self.prj.params.get("depth_light", True))
             self._sync_sliders()
             self._fill_smoke_list()
+            self._update_track_info()
             self.refresh()
 
     def import_element(self):
@@ -829,6 +949,7 @@ def main():
             w.prj = Project.load(sys.argv[2])
             w.use_depth.setChecked(w.prj.params.get("depth_light", True))
             w._sync_sliders()
+            w._update_track_info()
             w.refresh()
     w.showMaximized()                           # cabe em qualquer tela; o painel lateral rola
     sys.exit(app.exec())

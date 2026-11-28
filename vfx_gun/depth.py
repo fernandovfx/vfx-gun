@@ -28,6 +28,7 @@ class DepthEngine:
         self.path = Path(model_path) if model_path else find_model()
         self.long_side = long_side
         self.sess = None
+        self.device = "CPU"
 
     def available(self):
         if self.path is None:
@@ -43,7 +44,15 @@ class DepthEngine:
             import onnxruntime as ort
             so = ort.SessionOptions()
             so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-            self.sess = ort.InferenceSession(str(self.path), so, providers=["CPUExecutionProvider"])
+            # GPU quando houver: NVIDIA (CUDA/TensorRT, pacote onnxruntime-gpu) ou DirectML (onnxruntime-directml)
+            pref = ["TensorrtExecutionProvider", "CUDAExecutionProvider", "DmlExecutionProvider", "CPUExecutionProvider"]
+            avail = ort.get_available_providers()
+            provs = [p for p in pref if p in avail] or ["CPUExecutionProvider"]
+            try:
+                self.sess = ort.InferenceSession(str(self.path), so, providers=provs)
+            except Exception:
+                self.sess = ort.InferenceSession(str(self.path), so, providers=["CPUExecutionProvider"])
+            self.device = self.sess.get_providers()[0].replace("ExecutionProvider", "")
             inp = self.sess.get_inputs()[0]
             self.in_name, self.in_shape = inp.name, inp.shape
         return self.sess
