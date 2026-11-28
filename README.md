@@ -1,0 +1,66 @@
+# VFX Gun — Muzzle Flash & Ballistic VFX Compositor
+
+App desktop (Python + PySide6) para adicionar disparos realistas a um vídeo: abre um `.mov`/`.mp4`,
+você encaixa uma arma 3D guia na arma da cena e exporta o vídeo pronto, sem máscara.
+
+## O que faz
+
+- **Arma 3D guia** (wireframe, não renderiza): posição, giro 3D e escala só com o mouse.
+- **Ciclo do disparo** por clique: flash no quadro *t*, resíduo em *t+1*, fagulhas com motion blur,
+  fumaça persistente (arrasto, expansão, subida térmica, dissipação) e deslocamento de ar.
+- **Fumaça real**: importa elementos filmados com alfa (PNG/MP4/MOV) e escolhe pelo ângulo da arma
+  (frente / diagonal / lado); sem elemento, usa fumaça procedural.
+- **Ambientes**: predefinições *Dia (ambiente claro)* e *Noite / interno* para pistola com pólvora sem fumaça.
+- **Profundidade (Depth Anything 3)**: luz do disparo em 3D sobre a cena — difusa pelas normais,
+  queda com a distância real e sombra por oclusão na arma, mão e rosto.
+- **Exportação**: MP4 H.264 ou MOV ProRes 422 HQ (com o áudio original) e passe isolado PNG 16 bits com alfa.
+
+## Instalação
+
+Requer Python 3.10+ e [ffmpeg](https://ffmpeg.org/) no PATH.
+
+```
+pip install -r requirements.txt
+python app.py            # ou run_vfxgun.bat
+python app.py video.mov  # abre direto com um vídeo
+```
+
+### Modelo de profundidade (opcional)
+
+Baixe um export ONNX do Depth Anything 3 e coloque em `modelos/<nome>/<nome>.onnx`
+(com o `.onnx.data` ao lado). O app procura, nesta ordem: `da3mono_large`, `da3_base`, `da3_small`.
+Exports prontos: [SpatialHub/depth-anything-3-onnx](https://huggingface.co/SpatialHub/depth-anything-3-onnx).
+
+Licenças dos pesos: DA3 Small/Base = Apache 2.0; DA3 Mono Large/Large/Giant = CC BY-NC 4.0 (uso não comercial).
+Os pesos não fazem parte deste repositório.
+
+### Elementos de fumaça
+
+Use **Importar elemento…** no painel. Os elementos ficam em `elementos/<nome>/` (PNG + `meta.json`)
+e não são distribuídos aqui; use material com licença para o seu trabalho.
+
+## Uso rápido
+
+| Mouse / tecla | Ação |
+|---|---|
+| Esquerdo fora da arma ou no ponto da boca | posição (cria o disparo no quadro atual) |
+| Esquerdo arrastando sobre a arma | gira em 3D (trackball) |
+| Direito arrastando | gira no eixo da câmera |
+| Roda | escala da arma |
+| Direito sem arrastar / Delete | apaga o disparo |
+| ← → / Espaço | quadro a quadro / play |
+
+## Estrutura
+
+```
+app.py                 interface PySide6
+vfx_gun/model.py       parâmetros, ambientes, disparos, arma 3D
+vfx_gun/renderer.py    flash, fagulhas, fumaça, luz 3D, calor
+vfx_gun/depth.py       Depth Anything 3 (ONNX Runtime) + cache de mapas
+vfx_gun/elements.py    biblioteca e importação de fumaça real
+vfx_gun/exporter.py    leitura do vídeo e exportação via ffmpeg
+```
+
+## Licença
+
+MIT — veja [LICENSE](LICENSE).

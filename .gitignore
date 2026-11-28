@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.pyc
+
+# saídas, testes e trabalho temporário
+saida/
+work/
+testes/
+comparacao/
+*_depth/
+
+# material de terceiros (não redistribuir)
+ref video/
+elementos/*/
+modelos/*/
+
+# protótipo web antigo e configs locais
+.claude/
+
+# notas pessoais e protótipo web antigo (fora do repositório público)
+ANALISE-BANG.md
+index.html
+server.py
+compor.py
+extrair_elemento.py
+Muzzle.bat
