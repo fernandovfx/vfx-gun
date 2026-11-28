@@ -744,6 +744,11 @@ def main():
     w = Main()
     if len(sys.argv) > 1:                       # python app.py video.mov
         w.set_source(Source(sys.argv[1]))
+        if len(sys.argv) > 2 and sys.argv[2].endswith(".json"):   # python app.py video.mov projeto.json
+            w.prj = Project.load(sys.argv[2])
+            w.use_depth.setChecked(w.prj.params.get("depth_light", True))
+            w._sync_sliders()
+            w.refresh()
     w.showMaximized()                           # cabe em qualquer tela; o painel lateral rola
     sys.exit(app.exec())
 

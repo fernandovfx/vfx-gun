@@ -39,7 +39,7 @@ AMBIENTS = {
         heat=0.15)),
     "night": ("Noite / interno (ambiente escuro)", dict(
         scale=1.1, temp=0.2, bright=1.25, flash_opacity=1.0, flash_tail=0.1,
-        light=0.85, light_size=1.6, light_add=0.6, sparks=9,
+        light=0.85, light_size=2.2, light_add=0.6, sparks=9,
         smoke_opacity=0.12, smoke_frames=18, smoke_size=1.0, smoke_tone=0.2, smoke_turb=0.5, smoke_warm=1.0,
         heat=0.25)),
 }

@@ -88,10 +88,19 @@ class Renderer:
             mx, my = np.meshgrid(np.arange(self.W, dtype=np.float32), np.arange(self.H, dtype=np.float32))
             img = cv2.remap(img, mx + dx, my + dy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
         if light is not None:
-            img = np.minimum(1.0, img * (1.0 + light * 2.0))                 # ilumina o que existe; preto fica preto
+            src0 = img
+            img = np.minimum(1.0, img * (1.0 + light * 2.0))                 # ilumina o que existe
             la = self.P.get("light_add", 0.0)
-            if la > 0:                                                       # Screen: a luz alcança também o escuro
-                img = 1 - (1 - img) * (1 - np.clip(light * light * la * 0.5, 0, 1))
+            if la > 0:
+                # Reiluminação: num ambiente escuro multiplicar não acende nada (preto x luz = preto).
+                # Estima a cor/textura da superfície (albedo) normalizando a imagem pela luz ambiente local
+                # e SOMA a luz do disparo sobre ela: mão, arma e rosto acendem com a própria textura.
+                lum = src0 @ np.array([0.299, 0.587, 0.114], np.float32)
+                amb = cv2.GaussianBlur(lum, (0, 0), max(2.0, self.W * 0.015))
+                albedo = np.clip(src0 / np.maximum(amb, 0.015)[..., None] * 0.35, 0, 1)
+                albedo = albedo * 0.85 + 0.15 * 0.35                         # nunca preto absoluto
+                img = img + light * albedo * la * 3.0
+                img = np.minimum(img, 1.0)
         return img * (1 - rgba[..., 3:4]) + rgba[..., :3]
 
     # ---- flash ---------------------------------------------------------------------------------
@@ -344,7 +353,7 @@ class Renderer:
         R3 = max(1e-6, P["light_size"] * 0.5 * Zm)
         q = dist / R3
         att = 1.0 / (1.0 + q * q) * np.clip((4.0 - q) / 1.5, 0, 1)
-        m = lam * att
+        m = lam * att * self._shooter_mask(Z, mx, my, Zm, w2)
         # sombra: caminha do pixel até a luz; se algo do mapa está na frente do raio, está ocluído
         sh_k = P.get("shadow", 0.8)
         if sh_k > 0:
@@ -361,6 +370,24 @@ class Renderer:
             m *= 1 - occ * sh_k
         m = m * min(1.0, k * P["light"]) * 1.4
         return cv2.resize(m.astype(np.float32), (self.W, self.H), interpolation=cv2.INTER_LINEAR)
+
+    def _shooter_mask(self, Z, mx, my, Zm, w2):
+        """Camada do atirador: pixels da frente da cena (até ~4x a distância da arma) LIGADOS à boca do cano
+        (arma, mão, braço, rosto). O fundo, mesmo que perto na tela, fica de fora. Borda suave."""
+        k = 4.0 * self.P.get("depth_range", 1.0)
+        near = (Z < Zm * k).astype(np.uint8)
+        n, lab = cv2.connectedComponents(near, connectivity=8)
+        r = max(3, int(w2 * 0.02))
+        x0, x1 = int(max(0, mx - r)), int(min(Z.shape[1], mx + r + 1))
+        y0, y1 = int(max(0, my - r)), int(min(Z.shape[0], my + r + 1))
+        ids = lab[y0:y1, x0:x1]
+        ids = ids[ids > 0]
+        if ids.size == 0:
+            return np.ones_like(Z)
+        keep = np.isin(lab, np.unique(ids)).astype(np.float32)
+        # transição suave pela própria profundidade + leve desfoque na borda
+        soft = np.clip((Zm * k * 1.25 - Z) / (Zm * k * 0.5), 0, 1)
+        return cv2.GaussianBlur(keep * soft, (0, 0), 1.0)
 
     def _heat(self, heat, idx, s, age):
         P = self.P
