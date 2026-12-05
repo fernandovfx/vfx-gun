@@ -54,6 +54,11 @@ PARAMS = [
     # ---- saída ----
     ("rolloff", "Highlight rolloff", 0.0, 1.0, 0.01, 0.0),        # suaviza o estouro das altas luzes
     ("mask_tol", "Máscara: folga da profundidade", 0.0, 1.0, 0.01, 0.15),
+    # ---- câmera (obturador) ----
+    ("shutter_angle", "Ângulo do obturador (°)", 11, 360, 1, 180),   # 180° = metade do quadro exposta
+    ("rs_readout", "Leitura do sensor (fração do quadro)", 0.1, 1.0, 0.01, 0.6),  # tempo de cima a baixo
+    ("rs_phase", "Posição da faixa (0.5 = na boca)", 0.0, 1.0, 0.01, 0.5),
+    ("rs_rand", "Posição aleatória por tiro", 0.0, 1.0, 0.01, 0.3),
     # ---- rajada ----
     ("fire_rate", "Cadência (tiros/s)", 1, 20, 1, 10),
     ("rounds", "Cartuchos na rajada", 1, 60, 1, 10),
@@ -61,7 +66,7 @@ PARAMS = [
 DEFAULTS = {p[0]: p[5] for p in PARAMS}
 DEFAULTS.update(gun="Pistola", smoke_source="auto", show_gun=True, ambient="custom", depth_light=True,
                 flash_profile="cabeca", mask_depth=True, comp_space="video", petal_layout="estrela",
-                petal_profile="sino", profile_pts=[0.75, 1.0, 0.85, 0.7, 0.55, 0.35], flash_color=None,
+                petal_profile="sino", shutter_mode="global", profile_pts=[0.75, 1.0, 0.85, 0.7, 0.55, 0.35], flash_color=None,
                 preset="custom")
 
 # Grupos do painel lateral (os parâmetros sem grupo ficam em "Efeito").
@@ -73,6 +78,7 @@ PARAM_GROUPS = {
     **{k: "Faíscas e glow" for k in ("spark_spread", "spark_bright", "spark_curl", "glow_amount", "glow_size")},
     **{k: "Saída" for k in ("rolloff", "mask_tol")},
     **{k: "Rajada" for k in ("fire_rate", "rounds")},
+    **{k: "Câmera" for k in ("shutter_angle", "rs_readout", "rs_phase", "rs_rand")},
 }
 # Escolhas (combos): chave -> (rótulo, grupo, [(valor, texto), ...])
 CHOICES = {
@@ -88,6 +94,8 @@ CHOICES = {
     "petal_profile": ("Perfil das pétalas", "Pétalas", [("sino", "Sino"), ("cabeca", "Cabeça na base"),
                                                        ("meia_lua", "Meia-lua"), ("retangulo", "Retângulo"),
                                                        ("serrilhado", "Serrilhado")]),
+    "shutter_mode": ("Obturador", "Câmera", [("global", "Global (quadro inteiro)"),
+                                              ("rolling", "Rolante (CMOS: faixa iluminada)")]),
     "comp_space": ("Composição", "Saída", [("video", "Vídeo (como está)"), ("linear", "Luz linear (mais natural)")]),
 }
 

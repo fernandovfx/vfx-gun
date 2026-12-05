@@ -74,10 +74,23 @@ class Renderer:
         light, heat = None, None
         for idx, s, age in self.active(n):
             self._smoke(rgba, idx, s, age)
-            fk = 1.0 if age == 0 else (self.P.get("flash_tail", 0.15) if age == 1 else 0.0)
-            if fk > 0:
-                self._flash(rgba, idx, s, fk)
-                light = self._light(light, s, fk)
+            if self.P.get("shutter_mode", "global") == "rolling" and age in (0, 1):
+                m = self._rs_mask(idx, age, s)                  # obturador rolante: só as linhas expostas no instante
+                if m is not None:
+                    tmp = np.zeros_like(rgba)
+                    self._flash(tmp, idx, s, 1.0)
+                    tmp *= m[:, None, None]
+                    rgba[..., :3] = rgba[..., :3] * (1 - tmp[..., 3:4]) + tmp[..., :3]
+                    rgba[..., 3:4] = rgba[..., 3:4] + tmp[..., 3:4] * (1 - rgba[..., 3:4])
+                    lt = self._light(None, s, 1.0)
+                    if lt is not None:
+                        lt = lt * m[:, None, None]
+                        light = lt if light is None else light + lt
+            else:
+                fk = 1.0 if age == 0 else (self.P.get("flash_tail", 0.15) if age == 1 else 0.0)
+                if fk > 0:
+                    self._flash(rgba, idx, s, fk)
+                    light = self._light(light, s, fk)
             if age in SPARK_K:
                 self._sparks(rgba, idx, s, age)
             if 1 <= age <= 4 and self.P["heat"] > 0:
@@ -87,6 +100,24 @@ class Renderer:
         if occ is not None:                                  # o efeito fica ATRÁS do que está na frente da arma
             rgba *= (1 - occ)[..., None]
         return rgba, light, heat
+
+    def _rs_mask(self, idx, age, s):
+        """Obturador rolante (CMOS): cada linha y é exposta de y*leitura até y*leitura + exposição (em frações
+        do quadro). O flash é quase instantâneo, então só as linhas expostas naquele instante o registram:
+        aparece uma FAIXA iluminada. Se o disparo cai no fim do quadro, a sobra aparece no topo do seguinte."""
+        P = self.P
+        r = max(0.05, P.get("rs_readout", 0.6))
+        E = P.get("shutter_angle", 180) / 360.0
+        rng = np.random.default_rng(int(P["seed"]) * 613 + idx * 389)
+        ph = P.get("rs_phase", 0.5) + (rng.random() - 0.5) * 2 * P.get("rs_rand", 0.7) * 0.5
+        ym = float(np.clip(s.y / self.H, 0, 1))                 # 0.5 = faixa centrada na linha da boca do cano
+        tf = ym * r + E * 0.5 + (ph - 0.5) * (r + E)             # instante do disparo, relativo ao quadro t
+        off = tf - age                                           # no quadro t+1 o instante "anda" 1 quadro
+        y = (np.arange(self.H, dtype=np.float32) + 0.5) / self.H
+        start = y * r
+        dur = 0.04                                               # flash ~1-2 ms + borda suave
+        m = smoothstep(start - dur, start + dur, off) * (1 - smoothstep(start + E - dur, start + E + dur, off))
+        return m.astype(np.float32) if m.max() > 0.01 else None
 
     def _muzzle_depth(self, D, s):
         """Profundidade da superfície da arma em volta da boca do cano (mapa normalizado)."""

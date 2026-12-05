@@ -585,7 +585,7 @@ class Main(QMainWindow):
         f.addRow("Ambiente", self.ambient)
         self.sliders, self.choices = {}, {}
         groups = {"Efeito": f}
-        order = ["Flash", "Pétalas", "Faíscas e glow", "Saída", "Rajada"]
+        order = ["Flash", "Pétalas", "Faíscas e glow", "Câmera", "Saída", "Rajada"]
         for name in order:
             gb = QGroupBox(name)
             groups[name] = QFormLayout(gb)
