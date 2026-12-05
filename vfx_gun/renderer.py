@@ -255,7 +255,7 @@ class Renderer:
             off = P.get("petal_offset", -0.2) * S
             ox, oy = s.x + dxr * off * l2, s.y + dyr * off * l2
             layout = P.get("petal_layout", "estrela")
-            fixed = {"uma_cima": [0], "duas_lados": [90, 270], "tres_t": [0, 90, 270],
+            fixed = {"uma_cima": [0], "duas_lados": [90, 270], "tres_t": [0, 90, 270], "quatro_mais": [0, 90, 180, 270],
                      "quatro_x": [45, 135, 225, 315]}.get(layout)
             phis = [math.radians(v) for v in fixed] if fixed else [2 * math.pi * i / n + math.pi / n for i in range(n)]
             br = P.get("barrel_radius", 0.3) * S * 0.25

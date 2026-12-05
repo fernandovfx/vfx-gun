@@ -83,7 +83,8 @@ CHOICES = {
     "petal_layout": ("Arranjo das pétalas", "Pétalas", [("estrela", "Estrela (iguais em volta)"),
                                                        ("uma_cima", "Uma para cima"),
                                                        ("duas_lados", "Duas para os lados"),
-                                                       ("tres_t", "Três em T"), ("quatro_x", "Quatro em X")]),
+                                                       ("tres_t", "Três em T"), ("quatro_mais", "Quatro em +"),
+                                                       ("quatro_x", "Quatro em X")]),
     "petal_profile": ("Perfil das pétalas", "Pétalas", [("sino", "Sino"), ("cabeca", "Cabeça na base"),
                                                        ("meia_lua", "Meia-lua"), ("retangulo", "Retângulo"),
                                                        ("serrilhado", "Serrilhado")]),
@@ -158,6 +159,13 @@ GUNS = {
     "Escopeta": (2.4, [(0, 1.4), (-46, 1.4), (-46, 2.6), (-62, 2.6), (-66, 1.8), (-100, 4), (-100, -6), (-96, -7),
                        (-82, -2.6), (-74, -2.6), (-71, -10), (-66, -10), (-67, -2.6), (-62, -2.6), (-62, -1.6), (-48, -1.6),
                        (-48, -4.2), (-26, -4.2), (-26, -1.6), (-4, -1.6), (-4, -0.4), (0, -0.4)]),
+    "Fuzil AK": (2.2, [(0, 0.9), (-28, 0.9), (-28, 2.6), (-44, 2.6), (-46, 4.2), (-49, 4.2), (-49, 2.6), (-74, 2.6),
+                       (-77, 1.5), (-100, 3.2), (-100, -6.5), (-96, -7.2), (-80, -2.6), (-74, -2.4), (-71, -11), (-66, -11),
+                       (-67, -2.4), (-62, -2.4), (-56, -12.5), (-51, -13), (-52, -3.5), (-44, -2), (-28, -2), (-28, -0.9),
+                       (0, -0.9)]),
+    "Submetralhadora": (2.4, [(0, 1), (-10, 1), (-10, 3.4), (-44, 3.4), (-46, 2), (-58, 2.8), (-58, -4), (-55, -4.4),
+                              (-46, -1.5), (-38, -1.5), (-35, -11.5), (-30, -11.5), (-31, -1.8), (-26, -1.8), (-25, -13),
+                              (-20, -13), (-21, -1.8), (-10, -1.6), (-10, -0.9), (0, -0.9)]),
     "Fuzil": (2.2, [(0, 1), (-20, 1), (-20, 2.4), (-41, 2.4), (-41, 3.6), (-45, 3.6), (-46, 7.5), (-50, 7.5), (-50, 4),
                     (-60, 4), (-62, 4.8), (-77, 4.8), (-79, 3.4), (-97, 4.6), (-100, 3.8), (-100, -7.2), (-96, -8),
                     (-84, -3.4), (-77, -2.6), (-73, -2.6), (-70, -12.5), (-64.5, -12.5), (-66, -3.2), (-60, -3.2),
@@ -318,7 +326,7 @@ WEAPON_PRESETS = {
         scale=0.6, flash_len=0.7, flash_profile="meia_lua", bright=0.55, temp=0.6, energy_temp=0.3,
         flash_age=0.2, age_rand=0.2, shape_rand=0.3, petals=0, sparks=0, glow_amount=0.4,
         fire_rate=4, rounds=3)),
-    "f_ak": ("Fuzil AK-47 / 7,62×39", "Fuzil", dict(
+    "f_ak": ("Fuzil AK-47 / 7,62×39", "Fuzil AK", dict(
         scale=1.5, flash_len=1.8, flash_profile="cabeca", bright=1.1, temp=0.35, energy_temp=0.4,
         flash_age=0.35, age_rand=0.3, shape_rand=0.45, petals=0, sparks=12, spark_spread=1.0, glow_amount=1.2,
         fire_rate=10, rounds=10)),
@@ -342,7 +350,7 @@ WEAPON_PRESETS = {
         flash_age=0.4, age_rand=0.3, shape_rand=0.5, petals=2, petal_layout="duas_lados", petal_len=0.5,
         petal_angle=95, petal_offset=-0.9, petal_bright=0.45, petal_diam=0.8, sparks=12, spark_curl=0.2,
         glow_amount=1.1, fire_rate=2, rounds=1)),
-    "f_smg": ("Submetralhadora (tipo MP5 / Uzi)", "Fuzil", dict(
+    "f_smg": ("Submetralhadora (tipo MP5 / Uzi)", "Submetralhadora", dict(
         scale=1.0, flash_len=1.0, flash_profile="sino", bright=0.8, temp=0.42, energy_temp=0.35,
         flash_age=0.25, age_rand=0.3, shape_rand=0.4, petals=0, sparks=6, spark_spread=0.9, glow_amount=0.9,
         fire_rate=14, rounds=20)),
