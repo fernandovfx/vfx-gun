@@ -13,7 +13,7 @@ Com os pontos de cada quadro, a pose 3D sai do mesmo solver do encaixe por ponto
 import cv2
 import numpy as np
 
-SAM_PROMPTS = {"Pistola": "pistol", "Fuzil": "rifle"}
+SAM_PROMPTS = {"Pistola": "pistol", "Revólver": "revolver", "Fuzil": "rifle", "Escopeta": "shotgun"}
 
 
 # ---- camada 1: SAM 3.1 ------------------------------------------------------------------------------

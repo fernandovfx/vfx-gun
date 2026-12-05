@@ -20,7 +20,7 @@ from PySide6.QtCore import Qt, QThread, Signal, QPointF, QRectF, QTimer
 from PySide6.QtGui import QImage, QPainter, QPen, QColor, QKeySequence, QShortcut, QPolygonF
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QLabel, QSlider,
                                QPushButton, QComboBox, QCheckBox, QScrollArea, QFormLayout, QGroupBox, QFileDialog,
-                               QInputDialog, QMessageBox, QProgressDialog, QDoubleSpinBox, QLineEdit)
+                               QInputDialog, QMessageBox, QProgressDialog, QDoubleSpinBox, QLineEdit, QColorDialog)
 
 from vfx_gun import elements
 from vfx_gun.exporter import Source, export_composite, export_alpha_pass
@@ -46,6 +46,59 @@ class NoWheelCombo(QComboBox):
 class NoWheelSpin(QDoubleSpinBox):
     def wheelEvent(self, e):
         e.ignore()
+
+
+class ProfileEditor(QWidget):
+    """Editor da curva livre da pluma: 6 pontos (da boca à ponta), arrastar sobe/desce a largura."""
+    changed = Signal(list)
+
+    def __init__(self, pts):
+        super().__init__()
+        self.pts = list(pts)
+        self.setFixedHeight(84)
+        self._drag = None
+
+    def set_points(self, pts):
+        self.pts = list(pts)
+        self.update()
+
+    def _xy(self, i):
+        w, h = self.width() - 16, self.height() - 16
+        return 8 + w * i / (len(self.pts) - 1), 8 + h * (1 - self.pts[i] / 1.2)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor(24, 24, 28))
+        mid = self.height() - 8
+        poly = [QPointF(8, mid)] + [QPointF(*self._xy(i)) for i in range(len(self.pts))] + [QPointF(self.width() - 8, mid)]
+        p.setBrush(QColor(255, 170, 60, 70))
+        p.setPen(QPen(QColor(255, 190, 90), 1.5))
+        p.drawPolygon(QPolygonF(poly))
+        p.setBrush(QColor(255, 230, 150))
+        for i in range(len(self.pts)):
+            p.drawEllipse(QPointF(*self._xy(i)), 4, 4)
+        p.setPen(QColor(140, 140, 150))
+        p.drawText(10, 16, "boca")
+        p.drawText(self.width() - 40, 16, "ponta")
+
+    def mousePressEvent(self, e):
+        d = [abs(self._xy(i)[0] - e.position().x()) for i in range(len(self.pts))]
+        self._drag = int(np.argmin(d))
+        self.mouseMoveEvent(e)
+
+    def mouseMoveEvent(self, e):
+        if self._drag is None:
+            return
+        h = self.height() - 16
+        v = (1 - (e.position().y() - 8) / h) * 1.2
+        self.pts[self._drag] = round(float(min(1.2, max(0.05, v))), 3)
+        self.update()
+
+    def mouseReleaseEvent(self, _):
+        if self._drag is not None:
+            self._drag = None
+            self.changed.emit(list(self.pts))
 
 
 PREVIEW_MAX_W = 1100          # a prévia trabalha numa cópia reduzida (rápida); a exportação é em resolução cheia
@@ -563,6 +616,18 @@ class Main(QMainWindow):
         self.mask_cb.setChecked(self.prj.params.get("mask_depth", True))
         self.mask_cb.toggled.connect(lambda v: self._set("mask_depth", v))
         groups["Saída"].insertRow(0, self.mask_cb)
+        self.curve = ProfileEditor(self.prj.params.get("profile_pts") or [0.75, 1.0, 0.85, 0.7, 0.55, 0.35])
+        self.curve.setToolTip("Curva livre da pluma: arraste os pontos (vale com o perfil 'Curva livre').")
+        self.curve.changed.connect(self._curve_changed)
+        groups["Flash"].insertRow(1, "Curva livre", self.curve)
+        crow = QHBoxLayout()
+        self.color_btn = QPushButton("Escolher cor…")
+        self.color_btn.clicked.connect(self._pick_color)
+        ctemp = QPushButton("Usar temperatura")
+        ctemp.clicked.connect(lambda: (self._set("flash_color", None), self._show_color()))
+        crow.addWidget(self.color_btn)
+        crow.addWidget(ctemp)
+        groups["Flash"].insertRow(2, "Cor do flash", crow)
         bburst = QPushButton("Criar rajada a partir deste quadro (R)")
         bburst.setToolTip("Cria os disparos na cadência escolhida; usa a pose do tracking quando houver.")
         bburst.clicked.connect(self.make_burst)
@@ -653,6 +718,8 @@ class Main(QMainWindow):
         for key, cb in self.choices.items():
             cb.setCurrentIndex(max(0, cb.findData(self.prj.params.get(key))))
         self.mask_cb.setChecked(self.prj.params.get("mask_depth", True))
+        self.curve.set_points(self.prj.params.get("profile_pts") or [0.75, 1.0, 0.85, 0.7, 0.55, 0.35])
+        self._show_color()
         self.ambient.setCurrentIndex(max(0, self.ambient.findData(self.prj.params.get("ambient", "custom"))))
         self.preset.setCurrentIndex(max(0, self.preset.findData(self.prj.params.get("preset", "custom"))))
 
@@ -698,6 +765,25 @@ class Main(QMainWindow):
         self.refresh()
 
     # -- rajada (keyframer) --
+    def _curve_changed(self, pts):
+        self.prj.params["profile_pts"] = pts
+        if self.prj.params.get("flash_profile") != "custom":           # mexer na curva já ativa a curva livre
+            self.prj.params["flash_profile"] = "custom"
+            self.choices["flash_profile"].setCurrentIndex(self.choices["flash_profile"].findData("custom"))
+        self.refresh()
+
+    def _pick_color(self):
+        cur = self.prj.params.get("flash_color") or [255, 214, 170]
+        c = QColorDialog.getColor(QColor(*cur), self, "Cor base do flash")
+        if c.isValid():
+            self._set("flash_color", [c.red(), c.green(), c.blue()])
+            self._show_color()
+
+    def _show_color(self):
+        fc = self.prj.params.get("flash_color")
+        self.color_btn.setStyleSheet(f"background: rgb({fc[0]},{fc[1]},{fc[2]}); color: black" if fc else "")
+        self.color_btn.setText("Cor escolhida" if fc else "Escolher cor…")
+
     def make_burst(self):
         """Cria `rounds` disparos a partir do quadro atual, espaçados pela cadência (tiros/s) e pelo fps do
         vídeo. A pose vem do tracking em cada quadro; sem tracking, copia a do disparo atual/anterior."""

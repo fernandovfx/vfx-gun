@@ -38,6 +38,11 @@ class Renderer:
         return self.prj.params
 
     def colors(self):
+        fc = self.P.get("flash_color")
+        if fc:                                             # cor base escolhida no seletor
+            flash = np.array(fc, np.float32) / 255.0
+            core = flash + (np.ones(3, np.float32) - flash) * 0.75
+            return flash.astype(np.float32), core.astype(np.float32)
         t = self.P["temp"]
         flash = _mix([1.0, 0.42, 0.16], [1.0, 0.82, 0.5], t)       # laranja profundo -> amarelo
         core = _mix([1.0, 0.82, 0.69], [1.0, 0.97, 0.9], t)
@@ -159,9 +164,11 @@ class Renderer:
         age = float(np.clip(P.get("flash_age", 0.3) + (r[3] - 0.5) * 2 * P.get("age_rand", 0.2), 0, 1))
         return max(0.05, bright), shape, shape2, age
 
-    @staticmethod
-    def _profile(name, t, hb):
+    def _profile(self, name, t, hb):
         """Largura relativa da pluma ao longo do comprimento (t = 0 na boca, 1 na ponta)."""
+        if name == "custom":                               # curva livre do editor (pontos igualmente espaçados)
+            pts = np.asarray(self.P.get("profile_pts") or [0.75, 1.0, 0.85, 0.7, 0.55, 0.35], np.float32)
+            return np.interp(np.clip(t, 0, 1), np.linspace(0, 1, len(pts)), pts).astype(np.float32)
         if name == "sino":
             return 0.45 + 0.55 * np.sin(np.pi * np.clip(t, 0, 1)) ** 0.8
         if name == "retangulo":
@@ -184,7 +191,7 @@ class Renderer:
             return
         yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
         px, py = xx - ox, yy - oy
-        fq, amp = 3 / S, 0.5 * S * 0.38 * (1 + age * 1.5)                 # idade: mais turbulência
+        fq, amp = 3 / S, 0.5 * S * 0.38 * (1 + age * 1.5) * P.get("disp_amount", 1.0)   # idade e intensidade
         u0, v0 = px * dxr + py * dyr, -px * dyr + py * dxr
         nu, nv = u0 * fq * 0.55, v0 * fq
         wu = (fbm(nu, nv, seed) - 0.5) * amp * 1.4
@@ -202,7 +209,8 @@ class Renderer:
         sN = fbm(u0 * fq * 0.3, v0 * fq * 1.8, seed + 9)
         st2 = 0.6 * (0.4 + 0.6 * t) * (1 + age)
         d *= np.clip(1 - st2 * 0.6 + st2 * 1.2 * sN, 0, None)
-        d *= 0.72 + 0.56 * fbm(u0 * fq * 2.6, v0 * fq * 2.6, seed + 33)
+        dd = P.get("disp_detail", 1.0)                                    # detalhe fino da turbulência
+        d *= (1 - 0.28 * dd) + 0.56 * dd * fbm(u0 * fq * 2.6, v0 * fq * 2.6, seed + 33)
         d = np.maximum(0, d - 0.035) * k * P["bright"] * (1 - 0.45 * age)    # mais velho = menos energia
         flash_c, core_c = self.colors()
         expo = 2.5 + 0.15 * 6
@@ -233,7 +241,7 @@ class Renderer:
         S = 30 * P["scale"] * (s.sc / 3) * (0.85 + rng.random() * 0.3) * shp2 * (1 + age * 0.5)
         L = max(S * 2.4 * l2, S * 0.5 * (1 + facing * 0.5) * 1.6 * facing) * P.get("flash_len", 1.0) * shp \
             * (1 + age * 0.3)
-        R0 = S * 0.5 * (1 + facing * 0.5)
+        R0 = S * 0.5 * (1 + facing * 0.5) * P.get("flash_diam", 1.0)
         dxr, dyr = (F[0] / l2, F[1] / l2) if l2 > 1e-3 else (math.cos(a), math.sin(a))
         seed = int(P["seed"]) * 31 + idx * 101 + 1
         self._lobe(rgba, s.x, s.y, dxr, dyr, L, R0, S, facing, k * bright, P.get("flash_profile", "cabeca"),
@@ -246,17 +254,23 @@ class Renderer:
             pa = math.radians(P.get("petal_angle", 75))
             off = P.get("petal_offset", -0.2) * S
             ox, oy = s.x + dxr * off * l2, s.y + dyr * off * l2
-            for i in range(n):
-                phi = 2 * math.pi * i / n + math.pi / n
+            layout = P.get("petal_layout", "estrela")
+            fixed = {"uma_cima": [0], "duas_lados": [90, 270], "tres_t": [0, 90, 270],
+                     "quatro_x": [45, 135, 225, 315]}.get(layout)
+            phis = [math.radians(v) for v in fixed] if fixed else [2 * math.pi * i / n + math.pi / n for i in range(n)]
+            br = P.get("barrel_radius", 0.3) * S * 0.25
+            for i, phi in enumerate(phis):
                 d3 = M @ np.array([math.cos(pa), math.sin(pa) * math.cos(phi), math.sin(pa) * math.sin(phi)])
+                r3 = M @ np.array([0.0, math.cos(phi), math.sin(phi)])        # saída radial em volta do cano
                 sx, sy, sz = d3[0], -d3[1], d3[2]
                 lp = math.hypot(sx, sy)
                 if lp < 0.08:
                     continue                                             # pétala apontando para a câmera
                 Lp = S * 1.7 * P.get("petal_len", 0.8) * lp
-                Sp = S * 0.45
-                self._lobe(rgba, ox, oy, sx / lp, sy / lp, Lp, Sp * 0.5, Sp, abs(sz),
-                           k * bright * P.get("petal_bright", 0.6), "sino", seed + 17 * (i + 1), age)
+                Sp = S * 0.45 * P.get("petal_diam", 1.0)
+                self._lobe(rgba, ox + r3[0] * br, oy - r3[1] * br, sx / lp, sy / lp, Lp, Sp * 0.5, Sp, abs(sz),
+                           k * bright * P.get("petal_bright", 0.6), P.get("petal_profile", "sino"),
+                           seed + 17 * (i + 1), age)
 
     # ---- faíscas (partículas com motion blur) --------------------------------------------------
     def _sparks(self, rgba, idx, s, age):
@@ -268,6 +282,7 @@ class Renderer:
         rng = np.random.default_rng(int(P["seed"]) * 2003 + idx * 13)
         flash_c, core_c = self.colors()
         layer = np.zeros((self.H, self.W, 3), np.float32)
+        curl = P.get("spark_curl", 0.0)
         spread = (0.35 + facing * 0.9) * P.get("spark_spread", 1.0)   # de frente as faíscas se abrem em leque
         for _ in range(count):
             ang = a + rng.normal(0, spread)
@@ -276,7 +291,8 @@ class Renderer:
             # motion blur de obturador 180°: a faísca percorre meio quadro durante a exposição -> rastro
             # com cauda que esmaece e cabeça mais quente; nunca um ponto nítido.
             d0 = start + spd * age
-            d1 = d0 + spd * 0.5 * (0.8 + rng.random() * 0.4)
+            d1 = d0 + spd * 0.5 * (0.8 + rng.random() * 0.4) * (1 + curl * 0.5)   # trilha curva = rastro um pouco mais longo
+            ph, fr = rng.random() * 6.28, 2.0 + rng.random() * 4.0
             c = (core_c * 0.6 + flash_c * 0.4) * SPARK_K[age] * (0.55 + rng.random() * 0.45) * P.get("spark_bright", 1.0)
             segs = 8
             for j in range(segs):
@@ -285,6 +301,12 @@ class Renderer:
                 ga, gb = 0.5 * (age + ta) ** 2, 0.5 * (age + tb) ** 2          # gravidade leve
                 pa = (s.x + math.cos(ang) * da, s.y + math.sin(ang) * da + ga)
                 pb = (s.x + math.cos(ang) * db, s.y + math.sin(ang) * db + gb)
+                if curl > 0:                                   # trilha curva: desvio lateral que oscila no tempo
+                    oa = curl * spd * 0.22 * math.sin(ph + (age + ta) * fr) * (age + ta + 0.3)
+                    ob = curl * spd * 0.22 * math.sin(ph + (age + tb) * fr) * (age + tb + 0.3)
+                    pxv, pyv = -math.sin(ang), math.cos(ang)
+                    pa = (pa[0] + pxv * oa, pa[1] + pyv * oa)
+                    pb = (pb[0] + pxv * ob, pb[1] + pyv * ob)
                 w = (0.25 + 0.75 * tb) ** 1.5                                   # cauda fraca -> cabeça forte
                 cv2.line(layer, (int(pa[0] * 4), int(pa[1] * 4)), (int(pb[0] * 4), int(pb[1] * 4)),
                          (c * w).tolist(), 1, cv2.LINE_AA, shift=2)

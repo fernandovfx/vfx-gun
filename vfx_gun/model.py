@@ -28,6 +28,9 @@ PARAMS = [
     ("seed", "Seed", 0, 9999, 1, 1),
     # ---- flash ----
     ("flash_len", "Comprimento da pluma", 0.2, 3.0, 0.05, 1.0),
+    ("flash_diam", "Diâmetro da pluma", 0.2, 3.0, 0.05, 1.0),      # mais gorda / mais fina, sem mudar o comprimento
+    ("disp_amount", "Turbulência (intensidade)", 0.0, 3.0, 0.05, 1.0),
+    ("disp_detail", "Turbulência (detalhe fino)", 0.0, 2.0, 0.05, 1.0),
     ("flash_falloff", "Queda de brilho na pluma", 0.0, 1.0, 0.01, 0.33),   # a luz cai da boca para a ponta
     ("energy_temp", "Energia → cor (mais branco)", 0.0, 1.0, 0.01, 0.35),  # onde há mais energia fica mais branco
     ("flash_age", "Idade do flash", 0.0, 1.0, 0.01, 0.3),         # 0 = compacto e fresco, 1 = expandido e esgarçado
@@ -40,9 +43,12 @@ PARAMS = [
     ("petal_angle", "Ângulo das pétalas (°)", 10, 110, 1, 75),    # em relação ao cano; 90 = perpendicular
     ("petal_offset", "Recuo das pétalas", -1.0, 1.0, 0.05, -0.2),  # negativo = nascem atrás da boca
     ("petal_bright", "Brilho das pétalas", 0.0, 1.5, 0.01, 0.6),
+    ("petal_diam", "Diâmetro das pétalas", 0.2, 3.0, 0.05, 1.0),
+    ("barrel_radius", "Raio do cano (origem das pétalas)", 0.0, 2.0, 0.05, 0.3),
     # ---- faíscas e glow ----
     ("spark_spread", "Dispersão das faíscas", 0.1, 3.0, 0.05, 1.0),
     ("spark_bright", "Brilho das faíscas", 0.0, 2.0, 0.05, 1.0),
+    ("spark_curl", "Faíscas: trilha curva", 0.0, 1.0, 0.01, 0.0),  # pólvora não queimada mudando de direção
     ("glow_amount", "Glow (quantidade)", 0.0, 3.0, 0.05, 1.0),
     ("glow_size", "Glow (tamanho)", 0.2, 5.0, 0.05, 1.0),
     # ---- saída ----
@@ -54,15 +60,17 @@ PARAMS = [
 ]
 DEFAULTS = {p[0]: p[5] for p in PARAMS}
 DEFAULTS.update(gun="Pistola", smoke_source="auto", show_gun=True, ambient="custom", depth_light=True,
-                flash_profile="cabeca", mask_depth=True, comp_space="video",
+                flash_profile="cabeca", mask_depth=True, comp_space="video", petal_layout="estrela",
+                petal_profile="sino", profile_pts=[0.75, 1.0, 0.85, 0.7, 0.55, 0.35], flash_color=None,
                 preset="custom")
 
 # Grupos do painel lateral (os parâmetros sem grupo ficam em "Efeito").
 PARAM_GROUPS = {
-    **{k: "Flash" for k in ("flash_len", "flash_falloff", "energy_temp", "flash_age", "age_rand", "bright_rand",
+    **{k: "Flash" for k in ("flash_len", "flash_diam", "disp_amount", "disp_detail", "flash_falloff", "energy_temp", "flash_age", "age_rand", "bright_rand",
                             "shape_rand")},
-    **{k: "Pétalas" for k in ("petals", "petal_len", "petal_angle", "petal_offset", "petal_bright")},
-    **{k: "Faíscas e glow" for k in ("spark_spread", "spark_bright", "glow_amount", "glow_size")},
+    **{k: "Pétalas" for k in ("petals", "petal_len", "petal_angle", "petal_offset", "petal_bright", "petal_diam",
+                              "barrel_radius")},
+    **{k: "Faíscas e glow" for k in ("spark_spread", "spark_bright", "spark_curl", "glow_amount", "glow_size")},
     **{k: "Saída" for k in ("rolloff", "mask_tol")},
     **{k: "Rajada" for k in ("fire_rate", "rounds")},
 }
@@ -70,7 +78,15 @@ PARAM_GROUPS = {
 CHOICES = {
     "flash_profile": ("Perfil da pluma", "Flash", [("cabeca", "Cabeça na boca"), ("sino", "Sino"),
                                                     ("retangulo", "Retângulo"), ("serrilhado", "Serrilhado"),
-                                                    ("corcovas", "Duas corcovas"), ("meia_lua", "Meia-lua")]),
+                                                    ("corcovas", "Duas corcovas"), ("meia_lua", "Meia-lua"),
+                                                    ("custom", "Curva livre (editor)")]),
+    "petal_layout": ("Arranjo das pétalas", "Pétalas", [("estrela", "Estrela (iguais em volta)"),
+                                                       ("uma_cima", "Uma para cima"),
+                                                       ("duas_lados", "Duas para os lados"),
+                                                       ("tres_t", "Três em T"), ("quatro_x", "Quatro em X")]),
+    "petal_profile": ("Perfil das pétalas", "Pétalas", [("sino", "Sino"), ("cabeca", "Cabeça na base"),
+                                                       ("meia_lua", "Meia-lua"), ("retangulo", "Retângulo"),
+                                                       ("serrilhado", "Serrilhado")]),
     "comp_space": ("Composição", "Saída", [("video", "Vídeo (como está)"), ("linear", "Luz linear (mais natural)")]),
 }
 
@@ -137,6 +153,11 @@ class Project:
 GUNS = {
     "Pistola": (1.8, [(0, 2.2), (-26, 2.2), (-27, 1), (-27, -1.2), (-24.5, -2), (-29, -14), (-22, -15), (-18.5, -4.5),
                       (-14, -4.5), (-12, -2.2), (0, -2.2)]),
+    "Revólver": (2.0, [(0, 1.3), (-11, 1.3), (-11, 3.2), (-19, 3.2), (-20, 2.2), (-26, 2.2), (-29, 0), (-31, -12),
+                       (-25, -13), (-22, -4), (-19, -3.4), (-11, -3.4), (-11, -1.3), (0, -1.3)]),
+    "Escopeta": (2.4, [(0, 1.4), (-46, 1.4), (-46, 2.6), (-62, 2.6), (-66, 1.8), (-100, 4), (-100, -6), (-96, -7),
+                       (-82, -2.6), (-74, -2.6), (-71, -10), (-66, -10), (-67, -2.6), (-62, -2.6), (-62, -1.6), (-48, -1.6),
+                       (-48, -4.2), (-26, -4.2), (-26, -1.6), (-4, -1.6), (-4, -0.4), (0, -0.4)]),
     "Fuzil": (2.2, [(0, 1), (-20, 1), (-20, 2.4), (-41, 2.4), (-41, 3.6), (-45, 3.6), (-46, 7.5), (-50, 7.5), (-50, 4),
                     (-60, 4), (-62, 4.8), (-77, 4.8), (-79, 3.4), (-97, 4.6), (-100, 3.8), (-100, -7.2), (-96, -8),
                     (-84, -3.4), (-77, -2.6), (-73, -2.6), (-70, -12.5), (-64.5, -12.5), (-66, -3.2), (-60, -3.2),
@@ -311,6 +332,16 @@ WEAPON_PRESETS = {
         flash_age=0.4, age_rand=0.3, shape_rand=0.45, petals=6, petal_len=0.75, petal_angle=70,
         petal_offset=-0.2, petal_bright=0.65, sparks=16, spark_spread=1.2, glow_amount=1.3,
         fire_rate=10, rounds=8)),
+    "e_12": ("Escopeta calibre 12", "Escopeta", dict(
+        scale=1.8, flash_len=1.3, flash_diam=1.6, flash_profile="corcovas", bright=1.0, temp=0.4, energy_temp=0.55,
+        flash_age=0.55, age_rand=0.3, shape_rand=1.0, disp_amount=2.2, disp_detail=1.8, petals=0, sparks=28,
+        spark_spread=1.3, spark_bright=0.6, spark_curl=0.5, flash_falloff=0.7, glow_amount=1.0,
+        fire_rate=1, rounds=1)),
+    "p_rev": ("Revólver .38 / .357", "Revólver", dict(
+        scale=1.3, flash_len=1.1, flash_diam=1.2, flash_profile="sino", bright=1.0, temp=0.35, energy_temp=0.4,
+        flash_age=0.4, age_rand=0.3, shape_rand=0.5, petals=2, petal_layout="duas_lados", petal_len=0.5,
+        petal_angle=95, petal_offset=-0.9, petal_bright=0.45, petal_diam=0.8, sparks=12, spark_curl=0.2,
+        glow_amount=1.1, fire_rate=2, rounds=1)),
     "f_smg": ("Submetralhadora (tipo MP5 / Uzi)", "Fuzil", dict(
         scale=1.0, flash_len=1.0, flash_profile="sino", bright=0.8, temp=0.42, energy_temp=0.35,
         flash_age=0.25, age_rand=0.3, shape_rand=0.4, petals=0, sparks=6, spark_spread=0.9, glow_amount=0.9,

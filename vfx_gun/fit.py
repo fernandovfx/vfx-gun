@@ -21,6 +21,14 @@ FIT_POINTS = {
               ("Topo da mira/alça", (-48, 7.5, 0)),
               ("Fim da coronha", (-100, -1.7, 0)),
               ("Base do punho", (-67.3, -12.5, 0))],
+    "Revólver": [("Boca do cano", (0, 0, 0)),
+                 ("Topo da ponta do cano", (0, 1.3, 0)),
+                 ("Traseira do tambor (em cima)", (-19, 3.2, 0)),
+                 ("Base da empunhadura", (-28, -12.5, 0))],
+    "Escopeta": [("Boca do cano", (0, 0, 0)),
+                 ("Traseira da caixa (em cima)", (-62, 2.6, 0)),
+                 ("Fim da coronha", (-100, -1, 0)),
+                 ("Base do punho", (-68.5, -10, 0))],
 }
 
 

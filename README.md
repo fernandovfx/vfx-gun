@@ -5,14 +5,16 @@ você encaixa uma arma 3D guia na arma da cena e exporta o vídeo pronto, sem m�
 
 ## O que faz
 
-- **Arma 3D guia** (Pistola e Fuzil; não renderiza): posição, giro 3D e escala com o mouse, ou
+- **Arma 3D guia** (Pistola, Revólver, Fuzil e Escopeta; não renderiza): posição, giro 3D e escala com o mouse, ou
   **encaixe por pontos** (tecla P): clique a boca do cano e mais 3 pontos visíveis e a pose 3D é calculada.
 - **Tracking da arma** (tecla T): a partir do encaixe, acompanha a arma pelo plano e recalcula a pose em cada
   quadro. Com GPU NVIDIA usa o **SAM 3.1** (prompt de texto: `pistol`, `rifle`) para recortar a arma.
 - **Predefinições por arma** (calibração própria): pistola 9 mm, .40/.45, .50, com silenciador; fuzil AK-47,
-  AR-15/M4 (quebra-chamas, 5 pétalas), 7,62 de batalha (6 pétalas) e submetralhadora. Combinam com Dia/Noite.
-- **Flash configurável**: perfil da pluma (cabeça, sino, retângulo, serrilhado, duas corcovas, meia-lua), comprimento,
-  queda de brilho, energia → cor, **idade do flash** e **pétalas** (jatos laterais de quebra-chamas/freio, 1 a 8).
+  AR-15/M4 (quebra-chamas, 5 pétalas), 7,62 de batalha (6 pétalas), submetralhadora, revólver e escopeta 12
+  (faíscas em trilha curva). Combinam com Dia/Noite.
+- **Flash configurável**: perfil da pluma (cabeça, sino, retângulo, serrilhado, duas corcovas, meia-lua ou **curva livre**
+  desenhada no editor), comprimento, **diâmetro**, turbulência (intensidade e detalhe), **cor base** ou temperatura,
+  queda de brilho, energia → cor, **idade do flash** e **pétalas** (1 a 8 em estrela, ou arranjos para cima, para os lados, em T e em X; diâmetro, perfil e raio do cano).
 - **Variação por tiro**: brilho, forma e idade aleatórios, para nenhum disparo de uma rajada sair igual.
 - **Rajada (tecla R)**: cadência (tiros/s) e número de cartuchos; cria os disparos com a pose do tracking.
 - **Máscara automática pela profundidade**: o que está na frente da arma tapa o flash, sem rotoscopia.
