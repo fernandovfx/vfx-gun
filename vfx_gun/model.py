@@ -15,6 +15,7 @@ PARAMS = [
     ("light", "Luz na cena", 0.0, 2.0, 0.05, 0.6),
     ("light_size", "Alcance da luz (× arma)", 0.1, 4.0, 0.05, 1.2),  # raio em comprimentos da arma na tela
     ("light_add", "Luz aditiva (Screen)", 0.0, 1.0, 0.01, 0.0),    # 0 = só ilumina o que existe; 1 = Screen pleno
+    ("eye_glint", "Reflexo do flash nos olhos", 0.0, 2.0, 0.05, 0.6),  # brilho na córnea (rosto achado sozinho)
     ("sparks", "Faíscas", 0, 80, 1, 10),
     ("smoke_opacity", "Opacidade da fumaça", 0.0, 1.0, 0.01, 0.85),
     ("smoke_frames", "Duração da fumaça (qd)", 4, 120, 1, 30),

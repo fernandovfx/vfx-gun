@@ -40,6 +40,9 @@ def main():
     print(f"Profundidade: {name}")
     for f in (f"{name}.onnx", f"{name}.onnx.data"):
         fetch(DEPTH_REPO + f, ROOT / "modelos" / name / f)
+    print("Detector de rosto YuNet (reflexo do flash nos olhos, Apache 2.0):")
+    fetch("https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx",
+          ROOT / "modelos" / "yunet" / "face_detection_yunet_2023mar.onnx")
     if a.sam:
         print("SAM 3.1 (Meta):")
         try:

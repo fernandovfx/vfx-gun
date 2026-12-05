@@ -14,6 +14,7 @@ import cv2
 import numpy as np
 
 from . import elements as el_mod
+from . import eyes as eyes_mod
 from .model import gun_basis, gun_length
 from .noise import fbm, smoothstep
 
@@ -101,6 +102,52 @@ class Renderer:
             rgba *= (1 - occ)[..., None]
         return rgba, light, heat
 
+    def _eye_glints(self, img, src, n):
+        """Reflexo do flash na córnea: ponto pequeno e suave, deslocado da pupila na direção da boca do cano
+        (o reflexo fica do lado da fonte de luz), na cor do flash. Só nos quadros em que o flash existe."""
+        P = self.P
+        gk = P.get("eye_glint", 0.6)
+        if gk <= 0 or not eyes_mod.available():
+            return img
+        hits = []
+        for idx, s, age in self.active(n):
+            if age == 0:
+                k = 1.0
+            elif age == 1:
+                k = 1.0 if P.get("shutter_mode", "global") == "rolling" else P.get("flash_tail", 0.15)
+            else:
+                continue
+            hits.append((idx, s, age, k))
+        if not hits:
+            return img
+        eyes = eyes_mod.find_eyes(src, key=n)
+        if not eyes:
+            return img
+        flash_c, core_c = self.colors()
+        col = core_c * 0.7 + flash_c * 0.3
+        out = img.copy()
+        for idx, s, age, k in hits:
+            m = self._rs_mask(idx, age, s) if P.get("shutter_mode", "global") == "rolling" else None
+            for ex, ey, dist in eyes:
+                kk = k * (float(m[int(np.clip(ey, 0, self.H - 1))]) if m is not None else (1.0 if age == 0 else 1.0))
+                if kk <= 0.01:
+                    continue
+                re = max(1.5, dist * 0.16)                         # raio aproximado da íris
+                vx, vy = s.x - ex, s.y - ey
+                vn = math.hypot(vx, vy) or 1.0
+                gx, gy = ex + vx / vn * re * 0.35, ey + vy / vn * re * 0.35
+                rad = max(0.8, re * 0.16)
+                x0, x1 = int(max(0, gx - rad * 4)), int(min(self.W, gx + rad * 4 + 1))
+                y0, y1 = int(max(0, gy - rad * 4)), int(min(self.H, gy + rad * 4 + 1))
+                if x1 <= x0 or y1 <= y0:
+                    continue
+                yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+                g = np.exp(-((xx - gx) ** 2 + (yy - gy) ** 2) / (2 * rad * rad))
+                amt = (g * gk * kk * min(1.5, 0.4 + P["light"]))[..., None] * col
+                reg = out[y0:y1, x0:x1]
+                out[y0:y1, x0:x1] = 1 - (1 - reg) * (1 - np.clip(amt, 0, 1))   # screen
+        return out
+
     def _rs_mask(self, idx, age, s):
         """Obturador rolante (CMOS): cada linha y é exposta de y*leitura até y*leitura + exposição (em frações
         do quadro). O flash é quase instantâneo, então só as linhas expostas naquele instante o registram:
@@ -170,6 +217,7 @@ class Renderer:
                 albedo = albedo * 0.85 + 0.15 * 0.35                         # nunca preto absoluto
                 img = img + light * albedo * la * 3.0
                 img = np.minimum(img, 1.0)
+        img = self._eye_glints(img, src, n)
         a = rgba[..., 3:4]
         if lin:                                    # mistura em luz linear: estouro e halo mais naturais
             img_l = np.power(np.clip(img, 0, 1), 2.2)

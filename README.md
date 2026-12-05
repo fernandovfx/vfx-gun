@@ -18,6 +18,8 @@ você encaixa uma arma 3D guia na arma da cena e exporta o vídeo pronto, sem m�
 - **Variação por tiro**: brilho, forma e idade aleatórios, para nenhum disparo de uma rajada sair igual.
 - **Rajada (tecla R)**: cadência (tiros/s) e número de cartuchos; cria os disparos com a pose do tracking.
 - **Máscara automática pela profundidade**: o que está na frente da arma tapa o flash, sem rotoscopia.
+- **Reflexo do flash nos olhos**: o rosto e os olhos do atirador são achados sozinhos (YuNet) e ganham o brilho do
+  disparo na córnea, do lado da arma, só no quadro do tiro.
 - **Câmera**: obturador global ou **rolante (CMOS)** — o flash e a luz acendem só numa faixa do quadro, como em
   câmera digital; ângulo do obturador, tempo de leitura e posição da faixa.
 - **Saída**: highlight rolloff e composição em luz linear (opcional).
