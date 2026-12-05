@@ -9,6 +9,14 @@ você encaixa uma arma 3D guia na arma da cena e exporta o vídeo pronto, sem m�
   **encaixe por pontos** (tecla P): clique a boca do cano e mais 3 pontos visíveis e a pose 3D é calculada.
 - **Tracking da arma** (tecla T): a partir do encaixe, acompanha a arma pelo plano e recalcula a pose em cada
   quadro. Com GPU NVIDIA usa o **SAM 3.1** (prompt de texto: `pistol`, `rifle`) para recortar a arma.
+- **Predefinições por arma** (calibração própria): pistola 9 mm, .40/.45, .50, com silenciador; fuzil AK-47,
+  AR-15/M4 (quebra-chamas, 5 pétalas), 7,62 de batalha (6 pétalas) e submetralhadora. Combinam com Dia/Noite.
+- **Flash configurável**: perfil da pluma (cabeça, sino, retângulo, serrilhado, duas corcovas, meia-lua), comprimento,
+  queda de brilho, energia → cor, **idade do flash** e **pétalas** (jatos laterais de quebra-chamas/freio, 1 a 8).
+- **Variação por tiro**: brilho, forma e idade aleatórios, para nenhum disparo de uma rajada sair igual.
+- **Rajada (tecla R)**: cadência (tiros/s) e número de cartuchos; cria os disparos com a pose do tracking.
+- **Máscara automática pela profundidade**: o que está na frente da arma tapa o flash, sem rotoscopia.
+- **Saída**: highlight rolloff e composição em luz linear (opcional).
 - **Ciclo do disparo** por clique: flash no quadro *t*, resíduo em *t+1*, fagulhas com motion blur,
   fumaça persistente (arrasto, expansão, subida térmica, dissipação) e deslocamento de ar.
 - **Fumaça real**: importa elementos filmados com alfa (PNG/MP4/MOV) e escolhe pelo ângulo da arma
@@ -61,6 +69,7 @@ e não são distribuídos aqui; use material com licença para o seu trabalho.
 | Roda | escala da arma |
 | P | encaixe por pontos |
 | T | rastrear a arma pelo plano |
+| R | criar rajada a partir do quadro atual |
 | Direito sem arrastar / Delete | apaga o disparo |
 | ← → / Espaço | quadro a quadro / play |
 

@@ -26,9 +26,53 @@ PARAMS = [
     ("depth_range", "Tolerância da sombra", 0.2, 4.0, 0.05, 1.0),  # folga da oclusão (maior = menos sombra)
     ("heat", "Deslocamento de ar", 0.0, 1.0, 0.01, 0.2),
     ("seed", "Seed", 0, 9999, 1, 1),
+    # ---- flash ----
+    ("flash_len", "Comprimento da pluma", 0.2, 3.0, 0.05, 1.0),
+    ("flash_falloff", "Queda de brilho na pluma", 0.0, 1.0, 0.01, 0.33),   # a luz cai da boca para a ponta
+    ("energy_temp", "Energia → cor (mais branco)", 0.0, 1.0, 0.01, 0.35),  # onde há mais energia fica mais branco
+    ("flash_age", "Idade do flash", 0.0, 1.0, 0.01, 0.3),         # 0 = compacto e fresco, 1 = expandido e esgarçado
+    ("age_rand", "Idade aleatória por tiro", 0.0, 1.0, 0.01, 0.2),
+    ("bright_rand", "Brilho aleatório por tiro", 0.0, 1.0, 0.01, 0.1),
+    ("shape_rand", "Forma aleatória por tiro", 0.0, 1.0, 0.01, 0.4),
+    # ---- pétalas ----
+    ("petals", "Pétalas (0 = nenhuma)", 0, 8, 1, 0),
+    ("petal_len", "Comprimento das pétalas", 0.1, 2.0, 0.05, 0.8),
+    ("petal_angle", "Ângulo das pétalas (°)", 10, 110, 1, 75),    # em relação ao cano; 90 = perpendicular
+    ("petal_offset", "Recuo das pétalas", -1.0, 1.0, 0.05, -0.2),  # negativo = nascem atrás da boca
+    ("petal_bright", "Brilho das pétalas", 0.0, 1.5, 0.01, 0.6),
+    # ---- faíscas e glow ----
+    ("spark_spread", "Dispersão das faíscas", 0.1, 3.0, 0.05, 1.0),
+    ("spark_bright", "Brilho das faíscas", 0.0, 2.0, 0.05, 1.0),
+    ("glow_amount", "Glow (quantidade)", 0.0, 3.0, 0.05, 1.0),
+    ("glow_size", "Glow (tamanho)", 0.2, 5.0, 0.05, 1.0),
+    # ---- saída ----
+    ("rolloff", "Highlight rolloff", 0.0, 1.0, 0.01, 0.0),        # suaviza o estouro das altas luzes
+    ("mask_tol", "Máscara: folga da profundidade", 0.0, 1.0, 0.01, 0.15),
+    # ---- rajada ----
+    ("fire_rate", "Cadência (tiros/s)", 1, 20, 1, 10),
+    ("rounds", "Cartuchos na rajada", 1, 60, 1, 10),
 ]
 DEFAULTS = {p[0]: p[5] for p in PARAMS}
-DEFAULTS.update(gun="Pistola", smoke_source="auto", show_gun=True, ambient="custom", depth_light=True)
+DEFAULTS.update(gun="Pistola", smoke_source="auto", show_gun=True, ambient="custom", depth_light=True,
+                flash_profile="cabeca", mask_depth=True, comp_space="video",
+                preset="custom")
+
+# Grupos do painel lateral (os parâmetros sem grupo ficam em "Efeito").
+PARAM_GROUPS = {
+    **{k: "Flash" for k in ("flash_len", "flash_falloff", "energy_temp", "flash_age", "age_rand", "bright_rand",
+                            "shape_rand")},
+    **{k: "Pétalas" for k in ("petals", "petal_len", "petal_angle", "petal_offset", "petal_bright")},
+    **{k: "Faíscas e glow" for k in ("spark_spread", "spark_bright", "glow_amount", "glow_size")},
+    **{k: "Saída" for k in ("rolloff", "mask_tol")},
+    **{k: "Rajada" for k in ("fire_rate", "rounds")},
+}
+# Escolhas (combos): chave -> (rótulo, grupo, [(valor, texto), ...])
+CHOICES = {
+    "flash_profile": ("Perfil da pluma", "Flash", [("cabeca", "Cabeça na boca"), ("sino", "Sino"),
+                                                    ("retangulo", "Retângulo"), ("serrilhado", "Serrilhado"),
+                                                    ("corcovas", "Duas corcovas"), ("meia_lua", "Meia-lua")]),
+    "comp_space": ("Composição", "Saída", [("video", "Vídeo (como está)"), ("linear", "Luz linear (mais natural)")]),
+}
 
 # Ambientes calibrados para pistola moderna (pólvora sem fumaça). Ajustam os sliders; o usuário refina depois.
 AMBIENTS = {
@@ -231,3 +275,48 @@ def gun_faces(shot, name, frame_w):
     faces.append(([(p[0], p[1]) for p in back], zb, zb < zf))
     faces.append(([(p[0], p[1]) for p in front], zf, zf <= zb))
     return faces
+
+
+# ---- predefinições por arma (calibração própria no motor do VFX Gun) -----------------------------------
+# Só o "visual do disparo" (forma, tamanho, pétalas, faíscas, cor, cadência). Luz, opacidade e fumaça ficam
+# com o Ambiente (Dia / Noite), que é reaplicado por cima quando estiver selecionado.
+WEAPON_PRESETS = {
+    "p_9mm": ("Pistola 9 mm", "Pistola", dict(
+        scale=1.0, flash_len=0.9, flash_profile="cabeca", bright=0.8, temp=0.4, energy_temp=0.35,
+        flash_age=0.3, age_rand=0.25, shape_rand=0.4, petals=0, sparks=8, spark_spread=1.0, glow_amount=1.0,
+        fire_rate=4, rounds=3)),
+    "p_45": ("Pistola .40 / .45", "Pistola", dict(
+        scale=1.25, flash_len=1.0, flash_profile="cabeca", bright=0.9, temp=0.35, energy_temp=0.38,
+        flash_age=0.35, age_rand=0.25, shape_rand=0.4, petals=0, sparks=10, spark_spread=1.1, glow_amount=1.1,
+        fire_rate=4, rounds=3)),
+    "p_50": ("Pistola .50 (tipo Desert Eagle)", "Pistola", dict(
+        scale=1.6, flash_len=1.15, flash_profile="sino", bright=1.1, temp=0.3, energy_temp=0.45,
+        flash_age=0.4, age_rand=0.3, shape_rand=0.45, petals=0, sparks=14, spark_spread=1.3, glow_amount=1.3,
+        fire_rate=2, rounds=2)),
+    "p_silenciador": ("Pistola com silenciador", "Pistola", dict(
+        scale=0.6, flash_len=0.7, flash_profile="meia_lua", bright=0.55, temp=0.6, energy_temp=0.3,
+        flash_age=0.2, age_rand=0.2, shape_rand=0.3, petals=0, sparks=0, glow_amount=0.4,
+        fire_rate=4, rounds=3)),
+    "f_ak": ("Fuzil AK-47 / 7,62×39", "Fuzil", dict(
+        scale=1.5, flash_len=1.8, flash_profile="cabeca", bright=1.1, temp=0.35, energy_temp=0.4,
+        flash_age=0.35, age_rand=0.3, shape_rand=0.45, petals=0, sparks=12, spark_spread=1.0, glow_amount=1.2,
+        fire_rate=10, rounds=10)),
+    "f_ar15": ("Fuzil AR-15 / M4 (quebra-chamas)", "Fuzil", dict(
+        scale=1.3, flash_len=1.4, flash_profile="serrilhado", bright=1.0, temp=0.4, energy_temp=0.4,
+        flash_age=0.3, age_rand=0.3, shape_rand=0.4, petals=5, petal_len=0.9, petal_angle=80,
+        petal_offset=-0.25, petal_bright=0.8, sparks=10, spark_spread=0.9, glow_amount=1.1,
+        fire_rate=12, rounds=10)),
+    "f_762": ("Fuzil 7,62 de batalha (tipo FAL)", "Fuzil", dict(
+        scale=1.7, flash_len=1.6, flash_profile="cabeca", bright=1.2, temp=0.32, energy_temp=0.45,
+        flash_age=0.4, age_rand=0.3, shape_rand=0.45, petals=6, petal_len=0.75, petal_angle=70,
+        petal_offset=-0.2, petal_bright=0.65, sparks=16, spark_spread=1.2, glow_amount=1.3,
+        fire_rate=10, rounds=8)),
+    "f_smg": ("Submetralhadora (tipo MP5 / Uzi)", "Fuzil", dict(
+        scale=1.0, flash_len=1.0, flash_profile="sino", bright=0.8, temp=0.42, energy_temp=0.35,
+        flash_age=0.25, age_rand=0.3, shape_rand=0.4, petals=0, sparks=6, spark_spread=0.9, glow_amount=0.9,
+        fire_rate=14, rounds=20)),
+}
+# chaves que pertencem ao Ambiente (luz/fumaça); reaplicadas por cima da predefinição da arma
+AMBIENT_ENV_KEYS = ("flash_opacity", "flash_tail", "light", "light_size", "light_add", "smoke_opacity",
+                    "smoke_frames", "smoke_size", "smoke_tone", "smoke_turb", "smoke_warm", "heat")
+AMBIENT_LOOK_SCALE = {"day": dict(scale=0.75, bright=0.6, sparks=0.3), "night": dict(scale=1.1, bright=1.3, sparks=1.0)}

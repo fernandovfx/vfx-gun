@@ -24,6 +24,28 @@ class Element:
         return self.meta.get("angle", "side")
 
 
+class LazyFrames:
+    """Quadros do elemento lidos do disco sob demanda (cache dos últimos usados). Um elemento longo (ex.: 15 s
+    gerado por IA, 362 quadros) não cabe inteiro na memória como float32."""
+
+    def __init__(self, files, cache=48):
+        self.files, self.cache, self._mem = files, cache, {}
+
+    def __len__(self):
+        return len(self.files)
+
+    def __getitem__(self, i):
+        f = self.files[i]
+        a = self._mem.get(f)
+        if a is None:
+            a = np.asarray(Image.open(f).convert("RGBA"), dtype=np.float32) / 255.0
+            a[..., :3] *= a[..., 3:4]                         # pré-multiplica
+            if len(self._mem) >= self.cache:
+                self._mem.pop(next(iter(self._mem)))
+            self._mem[f] = a
+        return a
+
+
 def load_library():
     out = {}
     if not LIB.exists():
@@ -34,13 +56,9 @@ def load_library():
             continue
         meta = json.loads(mf.read_text(encoding="utf8"))
         first = meta.get("first_smoke", 0)
-        frames = []
-        for i in range(first, meta["frames"]):
-            f = d / f"{i:03d}.png"
-            if f.exists():
-                a = np.asarray(Image.open(f).convert("RGBA"), dtype=np.float32) / 255.0
-                a[..., :3] *= a[..., 3:4]                         # pré-multiplica
-                frames.append(a)
+        files = [d / f"{i:03d}.png" for i in range(first, meta["frames"])]
+        files = [f for f in files if f.exists()]
+        frames = LazyFrames(files) if files else None
         if frames:
             out[d.name] = Element(d.name, meta, frames)
     return out

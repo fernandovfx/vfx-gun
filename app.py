@@ -24,7 +24,8 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QHBoxLayout, 
 
 from vfx_gun import elements
 from vfx_gun.exporter import Source, export_composite, export_alpha_pass
-from vfx_gun.model import (PARAMS, AMBIENTS, GUNS, Project, Shot, aim_from_drag, gun_mesh, gun_faces, gun_rot,
+from vfx_gun.model import (PARAMS, PARAM_GROUPS, CHOICES, AMBIENTS, WEAPON_PRESETS, AMBIENT_ENV_KEYS,
+                           AMBIENT_LOOK_SCALE, GUNS, Project, Shot, aim_from_drag, gun_mesh, gun_faces, gun_rot,
                            euler_from_rot, axis_rot)
 from vfx_gun.renderer import Renderer
 from vfx_gun.fit import fit_points, solve_pose
@@ -477,6 +478,13 @@ class Main(QMainWindow):
         form = QVBoxLayout(side)
         g = QGroupBox("Arma 3D (guia, não renderiza)")
         f = QFormLayout(g)
+        self.preset = NoWheelCombo()
+        self.preset.addItem("Personalizado", "custom")
+        for k, (label, _, _) in WEAPON_PRESETS.items():
+            self.preset.addItem(label, k)
+        self.preset.setToolTip("Visual do disparo por arma: forma, tamanho, pétalas, faíscas e cadência da rajada.")
+        self.preset.activated.connect(lambda i: self.apply_preset(self.preset.itemData(i)))
+        f.addRow("Predefinição", self.preset)
         self.gun = NoWheelCombo()
         self.gun.addItems(list(GUNS))
         self.gun.setCurrentText(self.prj.params["gun"])
@@ -522,8 +530,22 @@ class Main(QMainWindow):
             self.ambient.addItem(label, k)
         self.ambient.activated.connect(lambda i: self.apply_ambient(self.ambient.itemData(i)))
         f.addRow("Ambiente", self.ambient)
-        self.sliders = {}
+        self.sliders, self.choices = {}, {}
+        groups = {"Efeito": f}
+        order = ["Flash", "Pétalas", "Faíscas e glow", "Saída", "Rajada"]
+        for name in order:
+            gb = QGroupBox(name)
+            groups[name] = QFormLayout(gb)
+            groups[name]._box = gb
+        for key, (label, grp, opts) in CHOICES.items():            # combos (perfil da pluma, composição)
+            cb = NoWheelCombo()
+            for val, txt in opts:
+                cb.addItem(txt, val)
+            cb.activated.connect(lambda i, k=key, c=cb: self._set(k, c.itemData(i)))
+            self.choices[key] = cb
+            groups[grp].addRow(label, cb)
         for key, label, lo, hi, step, default in PARAMS:
+            f = groups[PARAM_GROUPS.get(key, "Efeito")]
             row = QHBoxLayout()
             sl = NoWheelSlider(Qt.Horizontal)
             sl.setRange(0, 1000)
@@ -536,6 +558,17 @@ class Main(QMainWindow):
             self.sliders[key] = (sl, lo, hi, val)
             f.addRow(label, row)
         form.addWidget(g)
+        self.mask_cb = QCheckBox("Máscara automática pela profundidade")
+        self.mask_cb.setToolTip("O que está na frente da arma tapa o flash, as faíscas e a fumaça (precisa do mapa).")
+        self.mask_cb.setChecked(self.prj.params.get("mask_depth", True))
+        self.mask_cb.toggled.connect(lambda v: self._set("mask_depth", v))
+        groups["Saída"].insertRow(0, self.mask_cb)
+        bburst = QPushButton("Criar rajada a partir deste quadro (R)")
+        bburst.setToolTip("Cria os disparos na cadência escolhida; usa a pose do tracking quando houver.")
+        bburst.clicked.connect(self.make_burst)
+        groups["Rajada"].addRow(bburst)
+        for name in order:
+            form.addWidget(groups[name]._box)
 
         g = QGroupBox("Profundidade (Depth Anything 3)")
         f = QFormLayout(g)
@@ -594,7 +627,8 @@ class Main(QMainWindow):
         self._update_track_info()
         for key, fn in [(Qt.Key_Left, lambda: self.step(-1)), (Qt.Key_Right, lambda: self.step(1)),
                         (Qt.Key_Space, self.toggle_play), (Qt.Key_Delete, self.delete_shot),
-                        (Qt.Key_P, self.viewer.start_fit), (Qt.Key_T, self.track_gun)]:
+                        (Qt.Key_P, self.viewer.start_fit), (Qt.Key_T, self.track_gun),
+                        (Qt.Key_R, self.make_burst)]:
             QShortcut(QKeySequence(key), self, activated=fn)
 
     def _fill_smoke_list(self):
@@ -616,13 +650,41 @@ class Main(QMainWindow):
             sl.blockSignals(False)
             val.setText(f"{v:g}")
         self.gun.setCurrentText(self.prj.params["gun"])
+        for key, cb in self.choices.items():
+            cb.setCurrentIndex(max(0, cb.findData(self.prj.params.get(key))))
+        self.mask_cb.setChecked(self.prj.params.get("mask_depth", True))
         self.ambient.setCurrentIndex(max(0, self.ambient.findData(self.prj.params.get("ambient", "custom"))))
+        self.preset.setCurrentIndex(max(0, self.preset.findData(self.prj.params.get("preset", "custom"))))
+
+    def _apply_look(self):
+        """Combina predefinição da arma (visual do disparo) + ambiente (luz/fumaça) sem um apagar o outro."""
+        P = self.prj.params
+        wp = WEAPON_PRESETS.get(P.get("preset", "custom"))
+        amb = P.get("ambient", "custom")
+        if wp:
+            P.update(wp[2])
+            if amb in AMBIENTS:
+                for k, f in AMBIENT_LOOK_SCALE[amb].items():
+                    v = wp[2].get(k, P[k]) * f
+                    P[k] = int(round(v)) if isinstance(P[k], int) else round(v, 3)
+        if amb in AMBIENTS:
+            src = AMBIENTS[amb][1]
+            P.update({k: v for k, v in src.items() if (k in AMBIENT_ENV_KEYS or not wp)})
+
+    def apply_preset(self, key):
+        """Predefinição de arma: troca o modelo da guia e o visual do disparo (ajuste fino continua livre)."""
+        self.prj.params["preset"] = key
+        if key in WEAPON_PRESETS:
+            self.gun.setCurrentText(WEAPON_PRESETS[key][1])
+        self._apply_look()
+        self._sync_sliders()
+        self.refresh()
+        self.viewer.setFocus()
 
     def apply_ambient(self, key):
         """Preset Dia/Noite: ajusta os sliders de uma vez; ajustes finos manuais continuam livres."""
         self.prj.params["ambient"] = key
-        if key in AMBIENTS:
-            self.prj.params.update(AMBIENTS[key][1])
+        self._apply_look()
         self._sync_sliders()
         self.refresh()
         self.viewer.setFocus()
@@ -634,6 +696,33 @@ class Main(QMainWindow):
         self.prj.params[key] = v
         lab.setText(f"{v:g}")
         self.refresh()
+
+    # -- rajada (keyframer) --
+    def make_burst(self):
+        """Cria `rounds` disparos a partir do quadro atual, espaçados pela cadência (tiros/s) e pelo fps do
+        vídeo. A pose vem do tracking em cada quadro; sem tracking, copia a do disparo atual/anterior."""
+        rate, rounds = float(self.prj.params["fire_rate"]), int(self.prj.params["rounds"])
+        base = self.prj.shot_at(self.cur) or self.prj.pose_before(self.cur)
+        if not base and not self.prj.track:
+            QMessageBox.information(self, "Rajada", "Crie (ou encaixe com P) o primeiro disparo neste quadro.")
+            return
+        step = self.src.fps / max(rate, 0.1)
+        made = 0
+        for i in range(rounds):
+            n = int(round(self.cur + i * step))
+            if n >= self.src.count:
+                break
+            if self.prj.shot_at(n):
+                continue
+            tp = self.tracked_pose(n)
+            if tp:
+                self.prj.shots.append(Shot(n, *tp))
+            else:
+                self.prj.shots.append(Shot(n, base.x, base.y, base.sw, base.tl, base.rl, base.sc))
+            made += 1
+        self.refresh()
+        self.statusBar().showMessage(f"Rajada: {made} disparos a {rate:g} tiros/s"
+                                     + (" com a pose do tracking" if self.prj.track else ""), 8000)
 
     # -- tracking --
     def _update_track_info(self):

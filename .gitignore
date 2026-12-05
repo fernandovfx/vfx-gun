@@ -24,3 +24,6 @@ server.py
 compor.py
 extrair_elemento.py
 Muzzle.bat
+
+# instaladores e binários de terceiros
+*.exe

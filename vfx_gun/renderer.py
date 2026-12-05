@@ -77,11 +77,44 @@ class Renderer:
                 self._sparks(rgba, idx, s, age)
             if 1 <= age <= 4 and self.P["heat"] > 0:
                 heat = self._heat(heat, idx, s, age)
-        return np.clip(rgba, 0, 1), light, heat
+        rgba = np.clip(rgba, 0, 1)
+        occ = self._occlusion(n)
+        if occ is not None:                                  # o efeito fica ATRÁS do que está na frente da arma
+            rgba *= (1 - occ)[..., None]
+        return rgba, light, heat
+
+    def _muzzle_depth(self, D, s):
+        """Profundidade da superfície da arma em volta da boca do cano (mapa normalizado)."""
+        h, w = D.shape
+        mx, my = s.x * w / self.W, s.y * h / self.H
+        r = max(2, int(w * 0.012))
+        x0, x1 = int(max(0, mx - r)), int(min(w, mx + r + 1))
+        y0, y1 = int(max(0, my - r)), int(min(h, my + r + 1))
+        return float(D[y0:y1, x0:x1].min()) if x1 > x0 and y1 > y0 else None
+
+    def _occlusion(self, n):
+        """Máscara automática pela profundidade: o que está mais perto da câmera que a boca do cano tapa o
+        flash, as faíscas e a fumaça (mão, outra pessoa, um poste passando na frente). Sem rotoscopia."""
+        P = self.P
+        if not (self.depth and P.get("mask_depth", True)):
+            return None
+        act = self.active(n)
+        D = self.depth(n) if act else None
+        if D is None:
+            return None
+        Zm = self._muzzle_depth(D, act[0][1])
+        if not Zm:
+            return None
+        tol = P.get("mask_tol", 0.15)
+        Dn = cv2.resize(D, (self.W, self.H), interpolation=cv2.INTER_LINEAR)
+        lim = Zm * (1 - tol)
+        occ = np.clip((lim - Dn) / max(Zm * 0.08, 1e-6), 0, 1).astype(np.float32)
+        return cv2.GaussianBlur(occ, (0, 0), max(1.0, self.W * 0.0015)) if occ.any() else None
 
     def composite(self, src, n):
         """src: RGB float32 0..1. Devolve o quadro composto."""
         rgba, light, heat = self.frame_layers(n)
+        lin = self.P.get("comp_space", "video") == "linear"
         img = src
         if heat is not None:
             dx, dy = heat
@@ -101,61 +134,129 @@ class Renderer:
                 albedo = albedo * 0.85 + 0.15 * 0.35                         # nunca preto absoluto
                 img = img + light * albedo * la * 3.0
                 img = np.minimum(img, 1.0)
-        return img * (1 - rgba[..., 3:4]) + rgba[..., :3]
+        a = rgba[..., 3:4]
+        if lin:                                    # mistura em luz linear: estouro e halo mais naturais
+            img_l = np.power(np.clip(img, 0, 1), 2.2)
+            fx = np.power(np.clip(rgba[..., :3], 0, None), 2.2)            # fogo = emissão: soma em linear
+            out = np.power(np.clip(img_l * (1 - a * 0.85) + fx * 1.3, 0, None), 1 / 2.2)
+        else:
+            out = img * (1 - a) + rgba[..., :3]
+        ro = self.P.get("rolloff", 0.0)
+        if ro > 0:                                 # highlight rolloff: comprime as altas luzes em vez de estourar
+            k = 1 - 0.6 * ro
+            hi = out > k
+            out = np.where(hi, k + (1 - k) * (1 - np.exp(-(out - k) / (1 - k))), out)   # ombro suave até 1
+        return np.clip(out, 0, 1)
 
     # ---- flash ---------------------------------------------------------------------------------
-    def _flash(self, rgba, idx, s, k):
+    def _shot_vars(self, idx):
+        """Variação por tiro (mesma semente = mesmo resultado): brilho, forma e idade."""
         P = self.P
-        F, Up, a, l2, facing, gl = self.geom(s)
-        rng = np.random.default_rng(int(P["seed"]) * 1009 + idx * 7919)
-        S = 30 * P["scale"] * (s.sc / 3) * (0.85 + rng.random() * 0.3)          # largura da pluma
-        L = max(S * 2.4 * l2, S * 0.5 * (1 + facing * 0.5) * 1.6 * facing)
-        R0 = S * 0.5 * (1 + facing * 0.5)
-        reach = int(max(L + S, S * 1.5) * 1.3)
-        x0, x1 = max(0, int(s.x) - reach), min(self.W, int(s.x) + reach)
-        y0, y1 = max(0, int(s.y) - reach), min(self.H, int(s.y) + reach)
-        if x1 <= x0 or y1 <= y0:
+        r = np.random.default_rng(int(P["seed"]) * 4241 + idx * 977).random(4)
+        bright = 1 + (r[0] - 0.5) * 2 * P.get("bright_rand", 0.1)
+        shape = 1 + (r[1] - 0.5) * 2 * 0.4 * P.get("shape_rand", 0.4)
+        shape2 = 1 + (r[2] - 0.5) * 2 * 0.4 * P.get("shape_rand", 0.4)
+        age = float(np.clip(P.get("flash_age", 0.3) + (r[3] - 0.5) * 2 * P.get("age_rand", 0.2), 0, 1))
+        return max(0.05, bright), shape, shape2, age
+
+    @staticmethod
+    def _profile(name, t, hb):
+        """Largura relativa da pluma ao longo do comprimento (t = 0 na boca, 1 na ponta)."""
+        if name == "sino":
+            return 0.45 + 0.55 * np.sin(np.pi * np.clip(t, 0, 1)) ** 0.8
+        if name == "retangulo":
+            return np.full_like(t, 0.85)
+        if name == "serrilhado":
+            return 0.62 + 0.3 * np.abs(np.sin(t * np.pi * 4))
+        if name == "corcovas":
+            return 0.5 + 0.45 * (np.exp(-((t - 0.25) / 0.13) ** 2) + np.exp(-((t - 0.72) / 0.13) ** 2))
+        if name == "meia_lua":
+            return 1.0 - 0.75 * np.clip(t, 0, 1) ** 0.7
+        return (0.72 + 0.3 * np.exp(-hb * hb)) * (1 - 0.35 * t * 0.7)        # "cabeca" (padrão)
+
+    def _lobe(self, rgba, ox, oy, dxr, dyr, L, R0, S, facing, k, profile, seed, age):
+        """Uma pluma de fogo volumétrica partindo de (ox, oy) na direção (dxr, dyr) da tela."""
+        P = self.P
+        reach = int(max(L + S, S * 1.5) * 1.3 + R0)
+        x0, x1 = max(0, int(ox) - reach), min(self.W, int(ox) + reach)
+        y0, y1 = max(0, int(oy) - reach), min(self.H, int(oy) + reach)
+        if x1 <= x0 or y1 <= y0 or k <= 0:
             return
         yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
-        px, py = xx - s.x, yy - s.y
-        dxr, dyr = (F[0] / l2, F[1] / l2) if l2 > 1e-3 else (math.cos(a), math.sin(a))
-        seed = int(P["seed"]) * 31 + idx * 101 + 1
-        fq, amp = 3 / S, 0.5 * S * 0.38 * 1.0
+        px, py = xx - ox, yy - oy
+        fq, amp = 3 / S, 0.5 * S * 0.38 * (1 + age * 1.5)                 # idade: mais turbulência
         u0, v0 = px * dxr + py * dyr, -px * dyr + py * dxr
         nu, nv = u0 * fq * 0.55, v0 * fq
         wu = (fbm(nu, nv, seed) - 0.5) * amp * 1.4
         wv = (fbm(nu + 7.1, nv + 2.9, seed + 3) - 0.5) * amp * 2
-        u = u0 + wu - S * 0.2 * l2
+        u = u0 + wu - S * 0.2 * (L / max(S * 2.4, 1e-3))
         v = v0 + wv
         t = np.clip(u / max(L, 1e-3), 0, 1)
         hb = (t - 0.06) / 0.16
-        R = R0 * (0.72 + 0.3 * np.exp(-hb * hb)) * (1 - 0.35 * t * 0.7)
+        R = R0 * self._profile(profile, t, hb)
         cu = np.where(u < 0, u * (2.2 - 1.2 * facing), 0)
-        dist = np.sqrt(cu * cu + v * v) / R
-        d = smoothstep(1.2, 0.25, dist) * (1 - smoothstep(0.35, 1.05, t) * 0.65) * smoothstep(L + R0 * 1.5, L - R0 * 0.5, u)
-        d *= ((u > -R0 * 1.2) & (u < L + R0 * 2) & (np.abs(v) < R0 * 1.9))
+        dist = np.sqrt(cu * cu + v * v) / np.maximum(R, 1e-3)
+        d = smoothstep(1.2, 0.25 - 0.15 * age, dist) * (1 - smoothstep(0.35, 1.05, t) * 0.65) \
+            * smoothstep(L + R0 * 1.5, L - R0 * 0.5, u)
+        d *= ((u > -R0 * 1.2) & (u < L + R0 * 2) & (np.abs(v) < R0 * 2.2))
         sN = fbm(u0 * fq * 0.3, v0 * fq * 1.8, seed + 9)
-        st2 = 0.6 * (0.4 + 0.6 * t)
-        d *= 1 - st2 * 0.6 + st2 * 1.2 * sN
+        st2 = 0.6 * (0.4 + 0.6 * t) * (1 + age)
+        d *= np.clip(1 - st2 * 0.6 + st2 * 1.2 * sN, 0, None)
         d *= 0.72 + 0.56 * fbm(u0 * fq * 2.6, v0 * fq * 2.6, seed + 33)
-        d = np.maximum(0, d - 0.035) * k * P["bright"]
+        d = np.maximum(0, d - 0.035) * k * P["bright"] * (1 - 0.45 * age)    # mais velho = menos energia
         flash_c, core_c = self.colors()
         expo = 2.5 + 0.15 * 6
-        I = d * np.sqrt(d) * expo * (1 - t * 0.33)
-        w = np.clip(0.25 + 0.23 * 1.5 * (I / expo - 0.4), 0, 1)[..., None]
+        I = d * np.sqrt(d) * expo * (1 - t * P.get("flash_falloff", 0.33))
+        w = np.clip(0.25 + P.get("energy_temp", 0.35) * (I / expo - 0.4), 0, 1)[..., None]
         e = flash_c + (core_c - flash_c) * w
         tail = flash_c * np.array([1, 0.8, 0.6], np.float32)
-        e = e + (tail - e) * t[..., None]
+        e = e + (tail - e) * np.clip(t + age * 0.4, 0, 1)[..., None]          # velho = mais laranja/escuro
         rgb = 1 - np.exp(-I[..., None] * e)
         alpha = rgb.max(axis=2, keepdims=True)
         fo = P.get("flash_opacity", 1.0)                                  # dia: flash translúcido (sol ofusca)
         rgb, alpha = rgb * fo, alpha * fo
         layer = np.dstack([rgb, alpha]).astype(np.float32)
-        # glow óptico suave
-        glow = cv2.GaussianBlur(layer, (0, 0), max(1.0, S * 0.45)) * 0.55
+        ga = P.get("glow_amount", 1.0)
         region = rgba[y0:y1, x0:x1]
-        region[..., :3] += glow[..., :3] + rgb * (1 - region[..., 3:4])
-        region[..., 3:4] = np.maximum(region[..., 3:4], np.maximum(alpha, glow[..., 3:4]))
+        if ga > 0:                                                       # glow óptico suave
+            glow = cv2.GaussianBlur(layer, (0, 0), max(1.0, S * 0.45 * P.get("glow_size", 1.0))) * 0.55 * ga
+            region[..., :3] += glow[..., :3]
+            region[..., 3:4] = np.maximum(region[..., 3:4], glow[..., 3:4])
+        region[..., :3] += rgb * (1 - region[..., 3:4])
+        region[..., 3:4] = np.maximum(region[..., 3:4], alpha)
+
+    def _flash(self, rgba, idx, s, k):
+        P = self.P
+        F, Up, a, l2, facing, gl = self.geom(s)
+        bright, shp, shp2, age = self._shot_vars(idx)
+        rng = np.random.default_rng(int(P["seed"]) * 1009 + idx * 7919)
+        S = 30 * P["scale"] * (s.sc / 3) * (0.85 + rng.random() * 0.3) * shp2 * (1 + age * 0.5)
+        L = max(S * 2.4 * l2, S * 0.5 * (1 + facing * 0.5) * 1.6 * facing) * P.get("flash_len", 1.0) * shp \
+            * (1 + age * 0.3)
+        R0 = S * 0.5 * (1 + facing * 0.5)
+        dxr, dyr = (F[0] / l2, F[1] / l2) if l2 > 1e-3 else (math.cos(a), math.sin(a))
+        seed = int(P["seed"]) * 31 + idx * 101 + 1
+        self._lobe(rgba, s.x, s.y, dxr, dyr, L, R0, S, facing, k * bright, P.get("flash_profile", "cabeca"),
+                   seed, age)
+        # pétalas: jatos laterais (quebra-chamas / freio de boca), em volta do cano, girando com a arma
+        n = int(P.get("petals", 0))
+        if n > 0:
+            from .model import gun_rot
+            M = gun_rot(s.sw, s.tl, s.rl)
+            pa = math.radians(P.get("petal_angle", 75))
+            off = P.get("petal_offset", -0.2) * S
+            ox, oy = s.x + dxr * off * l2, s.y + dyr * off * l2
+            for i in range(n):
+                phi = 2 * math.pi * i / n + math.pi / n
+                d3 = M @ np.array([math.cos(pa), math.sin(pa) * math.cos(phi), math.sin(pa) * math.sin(phi)])
+                sx, sy, sz = d3[0], -d3[1], d3[2]
+                lp = math.hypot(sx, sy)
+                if lp < 0.08:
+                    continue                                             # pétala apontando para a câmera
+                Lp = S * 1.7 * P.get("petal_len", 0.8) * lp
+                Sp = S * 0.45
+                self._lobe(rgba, ox, oy, sx / lp, sy / lp, Lp, Sp * 0.5, Sp, abs(sz),
+                           k * bright * P.get("petal_bright", 0.6), "sino", seed + 17 * (i + 1), age)
 
     # ---- faíscas (partículas com motion blur) --------------------------------------------------
     def _sparks(self, rgba, idx, s, age):
@@ -167,7 +268,7 @@ class Renderer:
         rng = np.random.default_rng(int(P["seed"]) * 2003 + idx * 13)
         flash_c, core_c = self.colors()
         layer = np.zeros((self.H, self.W, 3), np.float32)
-        spread = 0.35 + facing * 0.9                       # de frente as faíscas se abrem em leque
+        spread = (0.35 + facing * 0.9) * P.get("spark_spread", 1.0)   # de frente as faíscas se abrem em leque
         for _ in range(count):
             ang = a + rng.normal(0, spread)
             spd = gl * (0.08 + rng.random() * 0.22) * max(0.4, l2 + facing * 0.6)
@@ -176,7 +277,7 @@ class Renderer:
             # com cauda que esmaece e cabeça mais quente; nunca um ponto nítido.
             d0 = start + spd * age
             d1 = d0 + spd * 0.5 * (0.8 + rng.random() * 0.4)
-            c = (core_c * 0.6 + flash_c * 0.4) * SPARK_K[age] * (0.55 + rng.random() * 0.45)
+            c = (core_c * 0.6 + flash_c * 0.4) * SPARK_K[age] * (0.55 + rng.random() * 0.45) * P.get("spark_bright", 1.0)
             segs = 8
             for j in range(segs):
                 ta, tb = j / segs, (j + 1) / segs
